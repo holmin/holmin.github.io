@@ -1701,11 +1701,13 @@ function initUI() {
       S.net = NET;
       history.replaceState(null, '', '#room=' + code);
       dlog(S, `ACTION net=host room=${code}`);
-      netStatus('hosting room ' + code + ' — share the code or this link with your friend');
+      document.getElementById('hostcode').textContent = code;
+      netStatus('hosting ' + code + ' — share the code, or copy this page\'s link (#room=' + code + ')');
     } else {
       S.net = NET;
       dlog(S, `ACTION net=join room=${code}`);
-      netStatus('joining room ' + code + ' — waiting for host…');
+      document.getElementById('hostcode').textContent = '';
+      netStatus('joining ' + code + ' — waiting for host…');
     }
     ws.addEventListener('open', () => {
       ws.send(JSON.stringify({ t: 'hi', from: NET.myIndex }));
@@ -1726,7 +1728,7 @@ function initUI() {
         applyingRemote = false;
       }
     });
-    ws.addEventListener('close', () => { netStatus('disconnected'); dlog(S, 'ACTION net=disconnected'); });
+    ws.addEventListener('close', () => { netStatus('disconnected'); document.getElementById('hostcode').textContent = ''; dlog(S, 'ACTION net=disconnected'); });
     ws.addEventListener('error', () => { netStatus('connection error'); });
     render();
   }
