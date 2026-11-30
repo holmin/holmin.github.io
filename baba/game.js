@@ -1590,6 +1590,23 @@ function initUI() {
     document.getElementById('players').hidden = !altChk.checked;
     levelId = currentLevelId();
   }
+  // reset (dev): wipe the saved data and start completely fresh — deliberately NOT
+  // undoable: the new game has an empty history, so Z/undo has nothing to revert
+  document.getElementById('reset').addEventListener('click', () => {
+    try { localStorage.removeItem('baba-save'); } catch (e) {}
+    if (NET && NET.ws) { try { NET.ws.close(); } catch (e) {} }
+    NET = null;
+    history.replaceState(null, '', location.pathname); // drop any #room=CODE
+    mod1.value = 'none';
+    mod2.value = 'none';
+    devChk.checked = false;
+    onlineChk.checked = false;
+    netrow.hidden = true;
+    levelId = 'base';
+    S = newScenario(null, S.enabled, 'base'); // fresh game + scenario: score/world points cleared, history empty
+    dlog(S, 'ACTION reset=cleared saved data, fresh game (not undoable)');
+    render();
+  });
   // one-shot BUTTON: re-apply the saved full state (board + history + ui)
   document.getElementById('restore').addEventListener('click', () => {
     let d = null;

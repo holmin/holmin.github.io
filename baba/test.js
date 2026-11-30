@@ -1358,4 +1358,11 @@ assert.ok(s.net && s.net.myIndex === 0, 'undo preserves the net object');
 assert.ok(baba(s).x === 0 && baba(s).y === 4, 'undo rewound the move');
 console.log('ok 70: online turn gating (act/challenge/resign) + undo keeps the net connection');
 
+// 71. reset semantics: fresh scenario + empty history => nothing to undo
+const s71 = G.newScenario(null, G.DEFAULT_ENABLED, 'base'); // returns a fresh game
+assert.deepStrictEqual(s71.scenario.score, [0, 0], 'fresh scenario has a cleared tally');
+assert.strictEqual(s71.history.length, 0);
+assert.strictEqual(G.undo(s71), false, 'nothing to undo after a reset');
+console.log('ok 71: reset leaves no undoable history and clears the tally');
+
 console.log('\nAll engine tests passed.');

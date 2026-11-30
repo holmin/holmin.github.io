@@ -45,6 +45,9 @@ Live at https://holmin.github.io/baba/ — or open `index.html` locally.
   WIN HARDER (+2 WIN), **ROCK IS THIRSTY**, STRONG, **ROCK IS SCARED**, **ROCK IS SHEEP**.
   A card's permanent rule is printed as **purple tiles in the board corners** —
   first card's rule top-left, second card's rule lower-left. The **all rules (dev)**
+- **reset (dev)** (button): wipes the saved game from localStorage, disconnects from
+  any room, clears the cards/dev/online selections and starts a completely fresh game
+  and scenario (tally cleared). Deliberately **not undoable** — the new history is empty.
 - **Online play (dev):** check "online (dev)", then **host** (you get a 5-char room
   code and the URL becomes `…/baba/#room=CODE` — share either with your friend) or
   **join** (enter the code; opening a `#room=CODE` link pre-fills it). Host plays
