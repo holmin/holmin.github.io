@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baba vs Keke — online test lobby</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0d1126; color: #dfe3ff; font: 14px/1.45 system-ui, sans-serif; padding: 12px; }
+  h1 { font-size: 18px; margin-bottom: 4px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #8b93c9; margin: 12px 0 4px; }
+  p.hint { color: #8b93c9; font-size: 12px; margin-bottom: 8px; }
+  #rooms { background: #1a1f38; border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #8b93c9; margin-bottom: 10px; }
+  #rooms b { color: #ffd700; letter-spacing: 2px; margin-right: 8px; }
+  #frames { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #frames iframe { width: 100%; height: 72vh; border: 1px solid #2c3357; border-radius: 8px; background: #0d1126; }
+  #log { list-style: none; background: #1a1f38; border-radius: 8px; padding: 8px 10px; font: 11px/1.6 ui-monospace, monospace; max-height: 180px; overflow: auto; }
+  #log li { white-space: nowrap; }
+  #log .L { color: #7ec8ff; } #log .R { color: #ffb86b; }
+  @media (max-width: 760px) { #frames { grid-template-columns: 1fr; } #frames iframe { height: 60vh; } }
+</style>
+</head>
+<body>
+<h1>Baba vs Keke — online test lobby</h1>
+<p class="hint">Two copies of the game below (online panel auto-opened). Left: <b>new room</b> (+ optionally "public"). Right: type the code and <b>join</b> — or click a public room. Watch the traffic log: every state blob sent/received between the two players appears there. The full game is NOT duplicated here; the iframes load <code>../baba/</code>.</p>
+<div id="rooms">public rooms (auto-refresh 1s): <span id="roomlist">…</span></div>
+<div id="frames">
+  <iframe id="fL" src="../baba/?net=1&amp;slot=L" title="player 1"></iframe>
+  <iframe id="fR" src="../baba/?net=1&amp;slot=R" title="player 2"></iframe>
+</div>
+<h2>traffic (postMessage from the iframes)</h2>
+<ol id="log"></ol>
+<script>
+  const RELAY = 'https://baba-relay.eightyx.workers.dev/';
+  const fL = document.getElementById('fL'), fR = document.getElementById('fR');
+  const log = document.getElementById('log');
+
+  async function refreshRooms() {
+    const el = document.getElementById('roomlist');
+    try {
+      const r = await fetch(RELAY + '?list=1');
+      const list = await r.json();
+      el.innerHTML = '';
+      if (!Array.isArray(list) || !list.length) { el.textContent = '(none right now)'; return; }
+      for (const c of list) {
+        const b = document.createElement('b');
+        b.textContent = c;
+        el.appendChild(b);
+      }
+    } catch (e) { el.textContent = '(relay unreachable: ' + e.message + ')'; }
+  }
+  refreshRooms();
+  setInterval(refreshRooms, 1000);
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.t !== 'net') return;
+    const side = e.source === fL.contentWindow ? 'L' : e.source === fR.contentWindow ? 'R' : '?';
+    const li = document.createElement('li');
+    li.className = side;
+    const time = new Date().toLocaleTimeString();
+    li.textContent = time + ' ' + side + ' ' + d.dir +
+      ' room=' + (d.code || '-') + ' turn=' + d.turn + ' ents=' + d.ents + ' hist=' + d.hist +
+      (d.bytes ? ' bytes=' + d.bytes : '');
+    log.prepend(li);
+    while (log.children.length > 150) log.lastChild.remove();
+  });
+</script>
+</body>
+</html>

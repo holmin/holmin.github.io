@@ -1563,9 +1563,10 @@ function initUI() {
   // slot, overwriting the previous save (so no multiple sets are kept). On page load
   // the saved game is restored; the "restore state? (dev)" button re-applies that slot.
   // (localStorage instead of cookies: cookies cap at ~4KB, too small for board+history.)
+  const SAVEKEY = 'baba-save' + (new URLSearchParams(location.search).get('slot') || ''); // ?slot= namespaces embedded copies
   function saveAll() {
     try {
-      localStorage.setItem('baba-save', JSON.stringify({
+      localStorage.setItem(SAVEKEY, JSON.stringify({
         snap: snapshot(S),
         hist: histToJSON(S.history),
         dlog: S.dlog,
@@ -1593,7 +1594,7 @@ function initUI() {
   // reset (dev): wipe the saved data and start completely fresh — deliberately NOT
   // undoable: the new game has an empty history, so Z/undo has nothing to revert
   document.getElementById('reset').addEventListener('click', () => {
-    try { localStorage.removeItem('baba-save'); } catch (e) {}
+    try { localStorage.removeItem(SAVEKEY); } catch (e) {}
     if (NET && NET.ws) { try { NET.ws.close(); } catch (e) {} }
     NET = null;
     history.replaceState(null, '', location.pathname); // drop any #room=CODE
@@ -1610,7 +1611,7 @@ function initUI() {
   // one-shot BUTTON: re-apply the saved full state (board + history + ui)
   document.getElementById('restore').addEventListener('click', () => {
     let d = null;
-    try { d = JSON.parse(localStorage.getItem('baba-save') || 'null'); } catch (err) { d = null; }
+    try { d = JSON.parse(localStorage.getItem(SAVEKEY) || 'null'); } catch (err) { d = null; }
     if (!d || !d.snap) { dlog(S, 'ACTION restore=no saved state'); render(); return; }
     applySave(d);
     dlog(S, 'ACTION restore=applied saved game (board + history + ui)');
@@ -1685,7 +1686,7 @@ function initUI() {
 
   // on page load: restore the last saved game, so play (and undo) continue across reloads
   try {
-    const raw = localStorage.getItem('baba-save');
+    const raw = localStorage.getItem(SAVEKEY);
     if (raw) {
       const d = JSON.parse(raw);
       if (d && d.snap) { applySave(d); dlog(S, 'ACTION load=restored saved game (board + history + ui)'); }
@@ -1700,9 +1701,20 @@ function initUI() {
   function netBlob() {
     return { snap: snapshot(S), hist: histToJSON(S.history), dlog: S.dlog, ui: { alt: altChk.checked } };
   }
+  function netPost(dir, extra) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(Object.assign({ t: 'net', dir, code: NET && NET.code, turn: S.turn, ents: S.entities.length, hist: S.history.length }, extra || {}), '*');
+      }
+    } catch (e) {}
+  }
   function netSend() {
     if (!NET || !NET.ws || NET.ws.readyState !== 1 || applyingRemote) return;
-    try { NET.ws.send(JSON.stringify({ t: 'state', blob: netBlob() })); } catch (e) {}
+    try {
+      const msg = JSON.stringify({ t: 'state', blob: netBlob() });
+      NET.ws.send(msg);
+      netPost('sent', { bytes: msg.length });
+    } catch (e) {}
   }
   function netStatus(msg) { const el = document.getElementById('netstatus'); if (el) el.textContent = msg; }
   function netConnect(code, isHost) {
@@ -1733,13 +1745,14 @@ function initUI() {
     });
     ws.addEventListener('message', (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (m.t === 'hi') { NET.peerSeen = true; netStatus('opponent connected — room ' + NET.code); dlog(S, 'ACTION net=peer connected'); return; }
+      if (m.t === 'hi') { NET.peerSeen = true; netStatus('opponent connected — room ' + NET.code); dlog(S, 'ACTION net=peer connected'); netPost('peer', {}); return; }
       if (m.t === 'state' && m.blob && m.blob.snap) {
         NET.peerSeen = true;
         applyingRemote = true;
         applySave(m.blob);
         S.net = NET;
         dlog(S, 'ACTION net=received state');
+        netPost('recv', { bytes: ev.data.length });
         netStatus('connected — room ' + NET.code);
         render();
         applyingRemote = false;
@@ -1784,6 +1797,7 @@ function initUI() {
   // opening the page with #room=CODE pre-fills the join UI
   const hm = (location.hash || '').match(/room=([A-Za-z0-9]+)/);
   if (hm) { onlineChk.checked = true; netrow.hidden = false; roomcode.value = hm[1].toUpperCase(); }
+  if (new URLSearchParams(location.search).get('net') === '1') { onlineChk.checked = true; netrow.hidden = false; } // ?net=1 for embedded/lobby use
 
   render();
 }

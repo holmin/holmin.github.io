@@ -48,6 +48,10 @@ Live at https://holmin.github.io/baba/ — or open `index.html` locally.
 - **reset (dev)** (button): wipes the saved game from localStorage, disconnects from
   any room, clears the cards/dev/online selections and starts a completely fresh game
   and scenario (tally cleared). Deliberately **not undoable** — the new history is empty.
+- **Test lobby:** `/lobby/` embeds two iframes of the game (`?net=1&slot=L/R` auto-open
+  the online panel and namespace the localStorage slot), polls the relay's public-room
+  list every second, and shows a live traffic log (state blobs sent/received via
+  postMessage) so you can watch two players sync.
 - **Online play (dev):** check "online (dev)", then **host** (you get a 5-char room
   code and the URL becomes `…/baba/#room=CODE` — share either with your friend) or
   **join** (enter the code; opening a `#room=CODE` link pre-fills it). Host plays
