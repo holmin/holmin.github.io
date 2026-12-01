@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini relay test</title>
+<style>
+  * { box-sizing: border-box; }
+  body { background: #0d1126; color: #dfe3ff; font: 13px/1.5 system-ui, sans-serif; padding: 10px; }
+  .row { margin-bottom: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lbl { font-size: 10px; font-weight: 800; letter-spacing: 1px; color: #5b639b; width: 38px; }
+  button { background: #2a3050; color: #dfe3ff; border: 1px solid #3a4170; border-radius: 999px; padding: 4px 12px; font: inherit; font-weight: 700; cursor: pointer; }
+  button:hover { background: #3a4170; }
+  input:not([type=checkbox]) { background: #141830; border: 1px solid #2c3357; color: #dfe3ff; border-radius: 999px; padding: 4px 10px; font: inherit; width: 110px; }
+  input[type=checkbox] { accent-color: #2ecc71; }
+  .code { color: #ffd700; font-weight: 800; letter-spacing: 2px; }
+  #status { color: #8b93c9; font-size: 12px; }
+  #st { background: #1a1f38; border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+  #remote { color: #7ec8ff; }
+</style>
+</head>
+<body>
+<div class="row"><span class="lbl">HOST</span><button id="host">new room</button><label><input type="checkbox" id="pub"> public</label><span id="code" class="code"></span></div>
+<div class="row"><span class="lbl">JOIN</span><input id="rc" placeholder="code" maxlength="8"><button id="join">join</button></div>
+<div id="status">not connected</div>
+<div id="st">my state: count = <b id="count">0</b> <input id="txt" placeholder="type a message"> <button id="send">+1 &amp; send</button><br>remote state: <span id="remote">—</span></div>
+<script>
+  const RELAY = 'wss://baba-relay.eightyx.workers.dev/';
+  const slot = new URLSearchParams(location.search).get('slot') || '';
+  const $ = (id) => document.getElementById(id);
+  let ws = null, code = '', myIdx = 0;
+  let state = { count: 0, text: '', from: '' };
+
+  function post(dir, extra) { // tap for the parent lobby page's traffic log
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(Object.assign({ t: 'net', dir, code, slot, count: state.count, text: state.text }, extra || {}), '*');
+      }
+    } catch (e) {}
+  }
+  function status(m) { $('status').textContent = m; }
+  function sendState() {
+    if (ws && ws.readyState === 1) {
+      const m = JSON.stringify({ t: 'state', blob: state });
+      ws.send(m);
+      post('sent', { bytes: m.length });
+    }
+  }
+  function connect(c, isHost) {
+    c = String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    if (!c) return;
+    if (ws) { try { ws.close(); } catch (e) {} }
+    code = c; myIdx = isHost ? 0 : 1;
+    ws = new WebSocket(RELAY + '?room=' + encodeURIComponent(code));
+    if (isHost) {
+      history.replaceState(null, '', '#room=' + code);
+      $('code').textContent = code;
+      state = { count: 0, text: '', from: 'P1' };
+    } else $('code').textContent = '';
+    status((isHost ? 'hosting ' : 'joining ') + code + '…');
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ t: 'hi', from: myIdx }));
+      if (isHost) ws.send(JSON.stringify({ t: 'public', on: $('pub').checked }));
+      sendState();
+      status('connected — room ' + code);
+      post('open', {});
+    };
+    ws.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'hi') { status('peer connected — room ' + code); post('peer', {}); return; }
+      if (m.t === 'state' && m.blob) {
+        state = m.blob;
+        $('count').textContent = state.count;
+        $('remote').textContent = (state.from || '?') + ' says: "' + state.text + '" (count ' + state.count + ')';
+        post('recv', { bytes: ev.data.length });
+      }
+    };
+    ws.onclose = () => { status('disconnected'); post('close', {}); };
+    ws.onerror = () => { status('connection error'); };
+  }
+  $('host').onclick = () => {
+    let c = '';
+    while (c.length < 5) c += Math.random().toString(36).replace(/[^a-z0-9]/g, '');
+    connect(c.slice(0, 5).toUpperCase(), true);
+  };
+  $('join').onclick = () => { if ($('rc').value.trim()) connect($('rc').value.trim(), false); };
+  $('send').onclick = () => {
+    state.count++; state.text = $('txt').value; state.from = myIdx ? 'P2' : 'P1';
+    $('count').textContent = state.count;
+    sendState();
+  };
+  $('txt').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('send').click(); });
+  const hm = (location.hash || '').match(/room=([A-Za-z0-9]+)/);
+  if (hm) $('rc').value = hm[1].toUpperCase();
+</script>
+</body>
+</html>

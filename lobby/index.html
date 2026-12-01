@@ -22,11 +22,11 @@
 </head>
 <body>
 <h1>Baba vs Keke — online test lobby</h1>
-<p class="hint">Two copies of the game below (online panel auto-opened). Left: <b>new room</b> (+ optionally "public"). Right: type the code and <b>join</b> — or click a public room. Watch the traffic log: every state blob sent/received between the two players appears there. The full game is NOT duplicated here; the iframes load <code>../baba/</code>.</p>
+<p class="hint">Two copies of a <b>minimal test page</b> (<code>mini.html</code> — no baba game) below. Left: <b>new room</b> (+ optionally "public"). Right: type the code and <b>join</b>. Each "+1 &amp; send" sends a tiny state blob through the relay to the other side. Watch the traffic log: every sent/received blob appears there.</p>
 <div id="rooms">public rooms (auto-refresh 1s): <span id="roomlist">…</span></div>
 <div id="frames">
-  <iframe id="fL" src="../baba/?net=1&amp;slot=L" title="player 1"></iframe>
-  <iframe id="fR" src="../baba/?net=1&amp;slot=R" title="player 2"></iframe>
+  <iframe id="fL" src="./mini.html?slot=L" title="player 1"></iframe>
+  <iframe id="fR" src="./mini.html?slot=R" title="player 2"></iframe>
 </div>
 <h2>traffic (postMessage from the iframes)</h2>
 <ol id="log"></ol>
@@ -60,7 +60,7 @@
     li.className = side;
     const time = new Date().toLocaleTimeString();
     li.textContent = time + ' ' + side + ' ' + d.dir +
-      ' room=' + (d.code || '-') + ' turn=' + d.turn + ' ents=' + d.ents + ' hist=' + d.hist +
+      ' room=' + (d.code || '-') + ' count=' + d.count + ' text="' + (d.text || '') + '"' +
       (d.bytes ? ' bytes=' + d.bytes : '');
     log.prepend(li);
     while (log.children.length > 150) log.lastChild.remove();
