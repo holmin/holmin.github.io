@@ -42,6 +42,7 @@
   .cell.water { background: radial-gradient(circle at 50% 40%, #2a6ea6 0%, #1d4e79 70%); }
   .cell.target { outline: 2px dashed #2ecc71; outline-offset: -2px; cursor: pointer; }   /* walk to (green) */
   .cell.ptarget { outline: 2px dashed #f1c40f; outline-offset: -2px; cursor: pointer; } /* place a tile (gold) */
+  .cell.ctarget { outline: 2px dashed #22d3ee; outline-offset: -2px; cursor: pointer; } /* CURIOUS choice (cyan) */
   .ent { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; }
   .cell.stack .ent { width: 50%; height: 50%; font-size: calc(var(--cell) * .34); }
   .cell.stack .ent.word { font-size: calc(var(--cell) * .14); }
@@ -155,6 +156,8 @@
   #roomlist button { background: none; border-color: #2c3357; color: #8b93c9; text-transform: uppercase; }
   #netstatus { color: #8b93c9; min-height: 14px; }
   #dlog-wrap { margin-top: 8px; font-size: 12px; color: #8b93c9; }
+  #dlogcopy { background: none; border: 1px solid #2c3357; border-radius: 999px; padding: 1px 8px; font: inherit; font-size: 10px; color: #8b93c9; cursor: pointer; margin-left: 6px; }
+  #dlogcopy:hover { color: #dfe3ff; }
   #dlog-wrap label { display: flex; gap: 4px; align-items: center; }
   #dlog { max-height: 180px; overflow-y: auto; background: #1a1f38; border-radius: 8px; padding: 6px 8px 6px 26px; margin: 6px 0 0; }
   #dlog li { margin: 1px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #aab2e8; }
@@ -284,10 +287,10 @@
       Controls: tap a bordered thing to select it, then tap a walk cell to move; arrows/WASD/swipe/D-pad also work;
       Z = undo, N = new game. Pick 0–2 cards below the board.
     </div>
-    <div id="dlog-wrap"><label><input type="checkbox" id="dlogon" checked> debug log (dev)</label><ol id="dlog"></ol></div>
+    <div id="dlog-wrap"><label><input type="checkbox" id="dlogon" checked> debug log (dev)</label><button type="button" id="dlogcopy" title="copy the debug log to the clipboard">copy</button><ol id="dlog"></ol></div>
     </div>
   </div>
 </div>
-<script src="game.js?v=78"></script>
+<script src="game.js?v=79"></script>
 </body>
 </html>

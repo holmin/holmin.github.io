@@ -1365,4 +1365,53 @@ assert.strictEqual(s71.history.length, 0);
 assert.strictEqual(G.undo(s71), false, 'nothing to undo after a reset');
 console.log('ok 71: reset leaves no undoable history and clears the tally');
 
+// 72. ambiguous CURIOUS reaction (two things enter its lines at once): the ACTOR picks the target,
+//     and the turn cannot pass until they do. Geometry: flag at (1,2); BABA enters (1,0) via column [d=2],
+//     KEKE enters (4,2) via row [d=3] — so the two choices step the flag to (1,1) or (2,2)
+s = G.createGame();
+s.entities.push({ id: 900, kind: 'word', noun: 'FLAG', x: 0, y: 3 });
+s.entities.push({ id: 901, kind: 'word', prop: 'CURIOUS', label: 'IS CURIOUS', owner: 0, x: 1, y: 3 });
+const flag72 = s.entities.find(e => e.type === 'FLAG'); flag72.x = 1; flag72.y = 2; // FLAG IS CURIOUS
+baba(s).x = 2; baba(s).y = 0;
+const keke72 = s.entities.find(e => e.type === 'KEKE'); keke72.x = 4; keke72.y = 1;
+G.ensureParsed(s);
+s._curiousChooser = () => null; // UI mode: defer to a tap
+G.act(s, 0, () => { G.doMove(s, baba(s), -1, 0, false); G.doMove(s, keke72, 0, 1, false); return true; });
+assert.strictEqual(s._curiousPending.length, 1, 'two simultaneous entrants defer the choice');
+const ev72 = s._curiousPending[0].events.map(e => [e[1], e[2]]).sort();
+assert.deepStrictEqual(ev72, [[1, 0], [4, 2]], 'both entrant cells offered');
+assert.strictEqual(s._curiousPending[0].actor, 0, 'the ACTOR (P1, who caused the move) is asked');
+assert.strictEqual(s.turn, 0, 'turn NOT passed while the choice is pending');
+assert.strictEqual(G.moveSelected(s, 0, 0, 1, false), false, 'no further action until the choice is made');
+assert.strictEqual(G.challenge(s, 0), false, 'sudden death blocked while pending');
+assert.strictEqual(G.pickCurious(s, flag72.id, 4, 2), true, 'actor picks the row entrant');
+assert.deepStrictEqual([flag72.x, flag72.y], [2, 2], 'flag stepped toward the chosen entrant');
+assert.strictEqual(s.turn, 1, 'turn passed only after the pick');
+// undo during a pending choice clears it (snapshot carries _curiousPending)
+s = G.createGame();
+s.entities.push({ id: 900, kind: 'word', noun: 'FLAG', x: 0, y: 3 });
+s.entities.push({ id: 901, kind: 'word', prop: 'CURIOUS', label: 'IS CURIOUS', owner: 0, x: 1, y: 3 });
+const flag72b = s.entities.find(e => e.type === 'FLAG'); flag72b.x = 1; flag72b.y = 2;
+baba(s).x = 2; baba(s).y = 0;
+const keke72b = s.entities.find(e => e.type === 'KEKE'); keke72b.x = 4; keke72b.y = 1;
+G.ensureParsed(s);
+s._curiousChooser = () => null;
+G.act(s, 0, () => { G.doMove(s, baba(s), -1, 0, false); G.doMove(s, keke72b, 0, 1, false); return true; });
+assert.strictEqual(s._curiousPending.length, 1);
+G.undo(s);
+assert.deepStrictEqual(s._curiousPending, [], 'undo clears a pending CURIOUS choice');
+// engine default (no chooser): nearest entrant automatically, no pending
+s = G.createGame();
+s.entities.push({ id: 900, kind: 'word', noun: 'FLAG', x: 0, y: 3 });
+s.entities.push({ id: 901, kind: 'word', prop: 'CURIOUS', label: 'IS CURIOUS', owner: 0, x: 1, y: 3 });
+const flag72c = s.entities.find(e => e.type === 'FLAG'); flag72c.x = 1; flag72c.y = 2;
+baba(s).x = 2; baba(s).y = 0;
+const keke72c = s.entities.find(e => e.type === 'KEKE'); keke72c.x = 4; keke72c.y = 1;
+G.ensureParsed(s);
+s._curiousChooser = undefined;
+G.act(s, 0, () => { G.doMove(s, baba(s), -1, 0, false); G.doMove(s, keke72c, 0, 1, false); return true; });
+assert.deepStrictEqual(s._curiousPending, [], 'no chooser -> automatic nearest');
+assert.deepStrictEqual([flag72c.x, flag72c.y], [1, 1], 'flag stepped toward the nearest entrant');
+console.log('ok 72: ambiguous CURIOUS step is chosen by the actor before the turn passes');
+
 console.log('\nAll engine tests passed.');

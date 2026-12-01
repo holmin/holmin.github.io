@@ -108,6 +108,8 @@ let nextId = 1;
 // UI hook for THIRSTY ties (set once by the UI; null in tests -> first option)
 let UI_THIRSTY_CHOOSER = null;
 function setThirstyChooser(fn) { UI_THIRSTY_CHOOSER = fn; }
+let UI_CURIOUS_CHOOSER = null;
+function setCuriousChooser(fn) { UI_CURIOUS_CHOOSER = fn; }
 const obj = (type, x, y) => ({ id: nextId++, kind: 'object', type, x, y });
 const nounTile = (noun, x, y) => ({ id: nextId++, kind: 'word', noun, x, y });
 const propTile = (prop, owner, x, y) => ({ id: nextId++, kind: 'word', prop, label: 'IS ' + prop, owner, x, y });
@@ -158,7 +160,7 @@ function createGame(enabled, scenario, levelId) {
     selectedId: null, placeIdx: null,
     log: [], rules: [], _prevRules: [], history: [],
     river: new Set(RIVER),
-    _loopSteps: 0, _thirstyPending: [], _thirstyChooser: UI_THIRSTY_CHOOSER,
+    _loopSteps: 0, _thirstyPending: [], _thirstyChooser: UI_THIRSTY_CHOOSER, _curiousPending: [], _curiousChooser: UI_CURIOUS_CHOOSER, _pendingFinish: false,
     dlog: [], _dseq: 0,
   };
   S.mods = pl.mods; S.dev = pl.dev;
@@ -411,7 +413,7 @@ function snapshot(S) {
     entities: S.entities, supply: S.supply, turn: S.turn, gameTurn: S.gameTurn,
     actionsLeft: S.actionsLeft, challenge: S.challenge, over: S.over,
     scenarioOver: S.scenarioOver, scenario: S.scenario, numPlayers: S.numPlayers, enabled: S.enabled,
-    selectedId: S.selectedId, placeIdx: S.placeIdx, _prevRules: S._prevRules, _thirstyPending: S._thirstyPending || [],
+    selectedId: S.selectedId, placeIdx: S.placeIdx, _prevRules: S._prevRules, _thirstyPending: S._thirstyPending || [], _curiousPending: S._curiousPending || [], _pendingFinish: !!S._pendingFinish,
     river: Array.from(S.river || RIVER), level: S.level, spawnOrder: S.spawnOrder, mods: S.mods, dev: S.dev,
     // NOTE: history is deliberately NOT embedded here (that would nest recursively
     // and explode JSON size); newGame attaches the chain explicitly at game boundaries
@@ -813,10 +815,15 @@ function act(S, p, fn) {
   if (S.over || S.scenarioOver) return false;
   if (S.turn !== p || S.actionsLeft <= 0) return false;
   if (S.net && S.net.myIndex !== undefined && S.net.myIndex !== p) return false; // online: only your own turns
+  if (S._curiousPending && S._curiousPending.length) return false; // a CURIOUS choice is pending — the actor must pick first
   const before = snapshot(S);
   S._entered = [];
   S._loopSteps = 0;
   S._thirstyPending = [];
+  S._curiousPending = [];
+  S._reactedC = new Set();
+  S._reactedS = new Set();
+  S._pendingFinish = false;
   if (!fn()) { S._entered = []; return false; }
   pushHistory(S, before);
   S.actionsLeft--;
@@ -825,7 +832,18 @@ function act(S, p, fn) {
     resolveCascade(S, p); // CURIOUS/SCARED react to everything that entered this action
     resolve(S, p);        // their movement may have changed rules / created a WIN
   }
+  if (S._curiousPending && S._curiousPending.length) {
+    // a CURIOUS step is ambiguous: the ACTOR picks the target before the turn can pass
+    S._pendingFinish = true;
+    return true;
+  }
   S._entered = [];
+  finishAction(S, p);
+  return true;
+}
+
+// the tail of an action: challenge countdown / end-of-turn (THIRSTY, turn pass) / cannot-act loss
+function finishAction(S, p) {
   if (S.challenge) {
     if (!S.over) {
       S.challenge.left--;
@@ -843,11 +861,10 @@ function act(S, p, fn) {
     S.selectedId = null;
     S.placeIdx = null;
   }
-  if (!S.over && !(S._thirstyPending && S._thirstyPending.length) && S.numPlayers > 0 && !hasLegalAction(S, S.turn)) {
+  if (!S.over && !(S._thirstyPending && S._thirstyPending.length) && !(S._curiousPending && S._curiousPending.length) && S.numPlayers > 0 && !hasLegalAction(S, S.turn)) {
     const ch = charAtRank(S, S.turn);
     end(S, (S.turn + 1) % S.numPlayers, `${ch.emoji} ${ch.name} cannot take an action`);
   }
-  return true;
 }
 
 function moveSelected(S, p, dx, dy, pull) {
@@ -937,7 +954,8 @@ function fastReach(S, sel, dx, dy) {
 // each enter-event triggers each reactive thing at most once; 100 resolution
 // steps in one action = the last actor loses (see bumpLoop).
 function resolveCascade(S, actor) {
-  const reactedC = new Set(), reactedS = new Set(); // enter-events already consumed
+  const reactedC = S._reactedC = S._reactedC || new Set(); // consumed enter-events (persist across a CURIOUS-choice pause)
+  const reactedS = S._reactedS = S._reactedS || new Set();
   for (;;) {
     if (bumpLoop(S, actor)) return;
     ensureParsed(S);
@@ -945,33 +963,52 @@ function resolveCascade(S, actor) {
     let moved = false;
     const curious = S.entities.filter(e => !e.fixed && propsOf(S, e).CURIOUS);
     for (const c of curious) {
-      // an enter-event triggers EACH curious object in that row/column once —
-      // consumed per (curious object, event) pair, not per event globally
-      let bestI = -1, bd = Infinity;
+      // all enter-events that put something new into c's row/column this action
+      const cands = [];
       evs.forEach((ev, i) => {
         if (ev.placed) return; // FAQ: placing does NOT trigger CURIOUS
         if (reactedC.has(c.id + ':' + i)) return;
         const e = S.entities.find(x => x.id === ev.id);
         if (!e || e === c) return;
-        const inLineNew = ev.tx === c.x || ev.ty === c.y;          // target cell is in c's row/col
-        const wasInLine = ev.fx !== null && (ev.fx === c.x || ev.fy === c.y); // came from outside that line
+        const inLineNew = ev.tx === c.x || ev.ty === c.y;
+        const wasInLine = ev.fx !== null && (ev.fx === c.x || ev.fy === c.y);
         if (!(inLineNew && !wasInLine)) return;
-        const d = Math.abs(ev.tx - c.x) + Math.abs(ev.ty - c.y);
-        if (d < bd) { bd = d; bestI = i; }
+        cands.push([i, Math.abs(ev.tx - c.x) + Math.abs(ev.ty - c.y), ev]);
       });
-      if (bestI < 0) continue;
-      const ev = evs[bestI];
-      reactedC.add(c.id + ':' + bestI);
-      const t = S.entities.find(x => x.id === ev.id);
-      const dx = Math.sign(t.x - c.x), dy = Math.sign(t.y - c.y);
-      const dirs = Math.abs(t.x - c.x) >= Math.abs(t.y - c.y)
+      if (!cands.length) continue;
+      cands.sort((a, b) => a[1] - b[1]); // nearest first = engine default
+      let chosen = cands[0];
+      if (cands.length > 1) {
+        // several things entered at once: the player who CAUSED the move decides which one it approaches
+        let pick = null;
+        const hasChooser = typeof S._curiousChooser === 'function';
+        if (hasChooser) pick = S._curiousChooser(cands.map(cc => [cc[2].tx, cc[2].ty]), c);
+        if (hasChooser && pick == null) {
+          // defer to the UI: pause the cascade; the turn cannot pass until the actor picks
+          S._curiousPending = S._curiousPending || [];
+          if (!S._curiousPending.some(q => q.eid === c.id)) {
+            S._curiousPending.push({ eid: c.id, events: cands.map(cc => [cc[0], cc[2].tx, cc[2].ty]), actor });
+            dlog(S, `curious-choice? ent=${entName(c)} targets=${cands.map(cc => cc[2].tx + ',' + cc[2].ty).join('|')} actor=P${(actor ?? S.turn) + 1}`);
+          }
+          return;
+        }
+        if (pick != null) {
+          const hit = cands.find(cc => cc[2].tx === pick[0] && cc[2].ty === pick[1]);
+          if (hit) chosen = hit;
+        }
+      }
+      for (const cc of cands) reactedC.add(c.id + ':' + cc[0]); // one step per action, toward the chosen entrant
+      const ev = chosen[2];
+      // direction is toward the CELL that was entered, not the mover's current cell
+      const dx = Math.sign(ev.tx - c.x), dy = Math.sign(ev.ty - c.y);
+      const dirs = Math.abs(ev.tx - c.x) >= Math.abs(ev.ty - c.y)
         ? [[dx, 0], [0, dy]]
         : [[0, dy], [dx, 0]];
       for (const [mx, my] of dirs) {
         if (mx === 0 && my === 0) continue;
         const tx = c.x + mx, ty = c.y + my;
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) continue;
-        if (entitiesAt(S, tx, ty).some(x => !x.fixed && !stackable(S, c, x))) continue; // CURIOUS cannot push (board game), but may stack onto a YOU+WIN cell
+        if (entitiesAt(S, tx, ty).some(x => !x.fixed && !stackable(S, c, x))) continue; // CURIOUS cannot push, but may stack onto a YOU+WIN cell
         doMove(S, c, mx, my, false); dlog(S, `curious ent=${entName(c)} to=${c.x},${c.y}`); moved = true; break;
       }
     }
@@ -1008,6 +1045,43 @@ function resolveCascade(S, actor) {
   }
 }
 function resolveCurious(S, actor) { resolveCascade(S, actor); }
+
+// The actor picks which entrant an ambiguous CURIOUS thing approaches; afterwards the
+// paused action finishes (challenge countdown / turn pass) — the other player cannot move first.
+function pickCurious(S, eid, tx, ty) {
+  const pend = S._curiousPending || [];
+  const i = pend.findIndex(q => q.eid === eid);
+  if (i < 0) return false;
+  const q = pend.splice(i, 1)[0];
+  const c = S.entities.find(x => x.id === eid);
+  const ev = q.events.find(e => e[1] === tx && e[2] === ty);
+  if (!c || !ev) return false;
+  S._loopSteps = 0;
+  if (!S._entered) S._entered = [];
+  S._reactedC = S._reactedC || new Set();
+  for (const e of q.events) S._reactedC.add(c.id + ':' + e[0]); // consume all candidates
+  S._reactedS = S._reactedS || new Set();
+  const dx = Math.sign(tx - c.x), dy = Math.sign(ty - c.y);
+  const dirs = Math.abs(tx - c.x) >= Math.abs(ty - c.y) ? [[dx, 0], [0, dy]] : [[0, dy], [dx, 0]];
+  for (const [mx, my] of dirs) {
+    if (mx === 0 && my === 0) continue;
+    const cx = c.x + mx, cy = c.y + my;
+    if (cx < 0 || cy < 0 || cx >= W || cy >= H) continue;
+    if (entitiesAt(S, cx, cy).some(x => !x.fixed && !stackable(S, c, x))) continue;
+    doMove(S, c, mx, my, false); break;
+  }
+  dlog(S, `curious-choice ent=${entName(c)} toward=${tx},${ty} actor=P${q.actor + 1}`);
+  if (!S.over) { resolveCascade(S, q.actor); resolve(S, q.actor); }
+  if (!(S._curiousPending && S._curiousPending.length)) S._entered = [];
+  if (!S.over && !(S._curiousPending && S._curiousPending.length)) {
+    if (S._pendingFinish) { S._pendingFinish = false; finishAction(S, q.actor); }
+    else if (!(S._thirstyPending && S._thirstyPending.length) && S.numPlayers > 0 && !hasLegalAction(S, S.turn)) {
+      const ch = charAtRank(S, S.turn);
+      end(S, (S.turn + 1) % S.numPlayers, `${ch.emoji} ${ch.name} cannot take an action`);
+    }
+  }
+  return true;
+}
 
 // THIRSTY: at the end of a turn, a THIRSTY thing that is not on the river moves
 // to the closest river cell (orthogonal steps). If several river cells are
@@ -1080,11 +1154,12 @@ function pickThirsty(S, eid, tx, ty) {
   if (!e) return false;
   S._loopSteps = 0;
   if (!S._entered) S._entered = [];
+  S._reactedC = new Set(); S._reactedS = new Set();
   moveToward(S, e, tx, ty, q.actor);
   if (!S.over) { resolveCascade(S, q.actor); resolve(S, q.actor); resolveThirsty(S, q.actor); }
   if (!S.over) { resolveCascade(S, q.actor); resolve(S, q.actor); }
   S._entered = [];
-  if (!S.over && !(S._thirstyPending && S._thirstyPending.length) && S.numPlayers > 0 && !hasLegalAction(S, S.turn)) {
+  if (!S.over && !(S._thirstyPending && S._thirstyPending.length) && !(S._curiousPending && S._curiousPending.length) && S.numPlayers > 0 && !hasLegalAction(S, S.turn)) {
     const ch = charAtRank(S, S.turn);
     end(S, (S.turn + 1) % S.numPlayers, `${ch.emoji} ${ch.name} cannot take an action`);
   }
@@ -1105,6 +1180,7 @@ function place(S, p, idx, x, y) {
 function challenge(S, p) {
   if (S.over || S.challenge || S.numPlayers !== 2) return false; // sudden death is a 2-player mechanic
   if (S.turn !== p) return false;
+  if (S._curiousPending && S._curiousPending.length) return false;
   if (S.net && S.net.myIndex !== undefined && S.net.myIndex !== p) return false; // online: only your own turns
   if (S.actionsLeft <= 0) return false; // sudden death is allowed any time during your turn, even after the first action
   const maxActions = S.gameTurn === 0 ? 1 : 2;
@@ -1134,6 +1210,7 @@ function challenge(S, p) {
 function resign(S, p) {
   if (S.over || S.scenarioOver || S.numPlayers === 0) return false;
   if (S.turn !== p) return false;
+  if (S._curiousPending && S._curiousPending.length) return false;
   if (S.net && S.net.myIndex !== undefined && S.net.myIndex !== p) return false; // online: only your own turns
   pushHistory(S, snapshot(S));
   const name = charAtRank(S, p).name;
@@ -1181,7 +1258,7 @@ if (typeof module !== 'undefined' && module.exports) {
     propsOf, isYou, isWin, youOwner, youOwners, isYouBy, entitiesAt, canMove, doMove, placeTargets, canPlace,
     doPlace, legalMoves, hasLegalAction, yourThings, act, moveSelected, place, challenge, newGame, changeRules, resign, histToJSON, histFromJSON,
     spendClock, resolve, undo, snapshot, setEnabled, activeChars, charAtRank, isRiverCell,
-    resolveCurious, resolveCascade, resolveThirsty, pickThirsty, thirstyOptions, setThirstyChooser, bumpLoop,
+    resolveCurious, resolveCascade, resolveThirsty, pickThirsty, thirstyOptions, setThirstyChooser, setCuriousChooser, pickCurious, bumpLoop,
     fastMoveTo, fastReach, moversTo, walkTarget, wrapCoord, syncFixedTiles, resolveDestructive,
     riverAt, openedInCell,
     RIVER, HOME_CORNERS, CHARACTERS, DEFAULT_ENABLED, MODIFIERS, parseLevel, supplyFor, ALL_PROPS, CUSTOM_PROPS, SPRITE_IMG, typesOf,
@@ -1193,6 +1270,7 @@ if (typeof document !== 'undefined') initUI();
 
 function initUI() {
   setThirstyChooser(() => null); // THIRSTY ties defer to a tap on a highlighted water cell
+  setCuriousChooser(() => null); // ambiguous CURIOUS reactions defer to a tap (the actor picks)
   let levelId = 'base'; // no level cards by default; 'dev' = developer (all tiles, infinite)
   let S = createGame(undefined, undefined, levelId);
   let pullOn = false;
@@ -1232,6 +1310,11 @@ function initUI() {
     if (S.over || S.scenarioOver) return;
     const x = rx - 1, y = ry - 1;
     if (x < 0 || y < 0 || x >= W || y >= H) return; // margin ring is not clickable
+    if (S._curiousPending && S._curiousPending.length) { // CURIOUS choice: the actor taps the entrant to chase
+      const q = S._curiousPending[0];
+      if (q.events.some(([, tx, ty]) => tx === x && ty === y)) { pickCurious(S, q.eid, x, y); render(); return; }
+      return;
+    }
     if (S._thirstyPending && S._thirstyPending.length) { // THIRSTY tie: tap one of the highlighted water cells
       const q = S._thirstyPending[0];
       if (q.options.some(([ox, oy]) => ox === x && oy === y)) pickThirsty(S, q.eid, x, y);
@@ -1303,7 +1386,7 @@ function initUI() {
 
   function tryMove(dx, dy) {
     if (S.over || S.scenarioOver) return;
-    if (S._thirstyPending && S._thirstyPending.length) return; // THIRSTY choice first
+    if ((S._thirstyPending && S._thirstyPending.length) || (S._curiousPending && S._curiousPending.length)) return; // a pending choice comes first // THIRSTY choice first
     const sel = pickMover(dx, dy);
     if (sel === 'ambiguous') {
       log(S, 'multiple things are YOU — tap one of your highlighted things (or Tab) to choose which to move first');
@@ -1372,6 +1455,10 @@ function initUI() {
       }
     }
     if (S._thirstyPending && S._thirstyPending.length) for (const [ox, oy] of S._thirstyPending[0].options) targets.add(ox + ',' + oy);
+    let ctargets = new Set(); // CURIOUS choice cells = candidate entrant cells (cyan outline)
+    if (S._curiousPending && S._curiousPending.length) {
+      for (const [, tx, ty] of S._curiousPending[0].events) ctargets.add(tx + ',' + ty);
+    }
     const byCell = new Map();
     for (const e of S.entities) {
       const k = (e.x + 1) + ',' + (e.y + 1);
@@ -1385,6 +1472,7 @@ function initUI() {
         if (x >= 0 && y >= 0 && x < W && y < H && riverAt(S, x, y)) cell.classList.add('water');
         if (x >= 0 && y >= 0 && x < W && y < H && ptargets.has(x + ',' + y)) cell.classList.add('ptarget');
         if (x >= 0 && y >= 0 && x < W && y < H && targets.has(x + ',' + y)) cell.classList.add('target');
+        if (x >= 0 && y >= 0 && x < W && y < H && ctargets.has(x + ',' + y)) cell.classList.add('ctarget');
         const ents = byCell.get(rx + ',' + ry) || [];
         if (ents.length > 1) cell.classList.add('stack');
         for (const e of ents) {
@@ -1432,6 +1520,7 @@ function initUI() {
     } else {
       turnEl.innerHTML = `<span style="color:${cur.color}">${spriteImg(cur.noun)} ${cur.name} (PLAYER ${S.turn + 1})</span> — actions: ${'●'.repeat(S.actionsLeft)}${'○'.repeat(Math.max(0, (S.gameTurn === 0 ? 1 : 2) - S.actionsLeft))}`;
       if (S._thirstyPending && S._thirstyPending.length) turnEl.innerHTML += ' — <b>THIRSTY</b>: tap a highlighted water cell';
+      if (S._curiousPending && S._curiousPending.length) turnEl.innerHTML += ' — <b>CURIOUS</b>: you decide — tap a highlighted cell';
     }
 
     const tray = document.getElementById('supply');
@@ -1509,7 +1598,7 @@ function initUI() {
       return;
     }
     if (S.over || S.scenarioOver) return;
-    if (S._thirstyPending && S._thirstyPending.length) return; // THIRSTY choice first (tap a highlighted water cell)
+    if ((S._thirstyPending && S._thirstyPending.length) || (S._curiousPending && S._curiousPending.length)) return; // a pending choice comes first // THIRSTY choice first (tap a highlighted water cell)
     const m = KEYMAP[e.code];
     if (!m) return;
     if (S.fastDir) { S.fastDir = { dx: m[0], dy: m[1] }; render(); return; } // re-aim the FAST ray
@@ -1529,6 +1618,18 @@ function initUI() {
     document.getElementById('btn-pull').classList.toggle('on', pullOn);
   });
   document.getElementById('btn-undo').addEventListener('click', () => { undo(S); render(); });
+  document.getElementById('dlogcopy').addEventListener('click', async () => {
+    const text = Array.from(document.querySelectorAll('#dlog li')).map(li => li.textContent).join('\n');
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch (e2) {}
+      ta.remove();
+    }
+    dlog(S, 'ACTION copylog=' + text.split('\n').length + ' lines');
+    render();
+  });
   document.getElementById('dlogon').addEventListener('change', (e) => {
     document.getElementById('dlog-wrap').classList.toggle('off', !e.target.checked);
     dlog(S, `ACTION checkbox debuglog=${e.target.checked}`);
@@ -1668,7 +1769,7 @@ function initUI() {
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return; // tap, not swipe — let click handle it
     e.preventDefault();
     if (S.over || S.scenarioOver) return;
-    if (S._thirstyPending && S._thirstyPending.length) return; // THIRSTY choice first
+    if ((S._thirstyPending && S._thirstyPending.length) || (S._curiousPending && S._curiousPending.length)) return; // a pending choice comes first // THIRSTY choice first
     const dirx = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : 0;
     const diry = dirx === 0 ? Math.sign(dy) : 0;
     const sel = pickMover(dirx, diry);

@@ -63,6 +63,7 @@ Live at https://holmin.github.io/baba/ — or open `index.html` locally.
   full state blob (board + undo history + log + UI) to the opponent, who applies it.
   Only the player whose turn it is can act (enforced in the engine). Undo/new
   game/card changes sync the same way.
+- The debug log has a **copy** button (clipboard, with fallback).
 - **Persistence:** after every action the entire state (board, full undo history,
   debug log, card/dev selections) is saved to localStorage as a single slot
   (overwritten each time — no multiple sets are kept; localStorage is used instead of
@@ -96,12 +97,13 @@ Live at https://holmin.github.io/baba/ — or open `index.html` locally.
   it — it moves **1 space toward it**. Moving along the same row/column does not
   trigger it; every CURIOUS thing in the entered line reacts. The step **cannot
   push** (board game: "it cannot push"), but it may stack onto a YOU+WIN cell.
-  **Placing a tile
-  does NOT count as entering** (official FAQ): a freshly placed rule triggers
-  only from the next action on. Effects cascade (a push can make a rock move,
-  which makes another curious thing move, …); if resolving one action runs
-  **100 steps** (infinite loop), the **player who last took an action loses**.
-  One `IS CURIOUS` tile exists and is in the supply.
+  **Placing a tile does NOT count as entering** (official FAQ). If **several
+  things enter at once**, the CURIOUS thing has a choice: **the player who caused
+  the move decides** which entrant it approaches (the game pauses — the turn does
+  not pass — until they tap the highlighted entrant cell). Effects cascade (a push
+  can make a rock move, which makes another curious thing move, …); if resolving
+  one action runs **100 steps** (infinite loop), the **player who last took an
+  action loses**. One `IS CURIOUS` tile exists and is in the supply.
 - **THIRSTY**: at the **end of the turn**, a THIRSTY thing that is not on the
   river moves in **one straight direction** to the **nearest river cell** in that
   direction, pushing its way there if legal. If several directions are equally
