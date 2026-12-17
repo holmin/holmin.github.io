@@ -932,7 +932,7 @@ function moversTo(S, p, x, y) {
 
 // cells a FAST thing could slide to in direction (dx,dy) — computed on a clone
 function fastReach(S, sel, dx, dy) {
-  const S2 = { ...S, entities: S.entities.map(e => ({ ...e })), _entered: null };
+  const S2 = { ...S, entities: S.entities.map(e => ({ ...e })), _entered: null, dlog: null }; // dlog nulled: simulated slide must not pollute the real debug log
   const m = S2.entities.find(e => e.id === sel.id);
   const cells = [];
   let g = 0;
@@ -1389,7 +1389,7 @@ function initUI() {
     if ((S._thirstyPending && S._thirstyPending.length) || (S._curiousPending && S._curiousPending.length)) return; // a pending choice comes first // THIRSTY choice first
     const sel = pickMover(dx, dy);
     if (sel === 'ambiguous') {
-      log(S, 'multiple things are YOU — tap one of your highlighted things (or Tab) to choose which to move first');
+      log(S, 'multiple things are YOU — tap one of your highlighted things to choose which to move first');
       render();
       return;
     }
@@ -1774,7 +1774,7 @@ function initUI() {
     const diry = dirx === 0 ? Math.sign(dy) : 0;
     const sel = pickMover(dirx, diry);
     if (sel === 'ambiguous') {
-      log(S, 'multiple things are YOU — tap one of your highlighted things (or Tab) to choose which to move first');
+      log(S, 'multiple things are YOU — tap one of your highlighted things to choose which to move first');
       render();
       return;
     }

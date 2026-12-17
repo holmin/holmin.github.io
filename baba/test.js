@@ -1414,4 +1414,24 @@ assert.deepStrictEqual(s._curiousPending, [], 'no chooser -> automatic nearest')
 assert.deepStrictEqual([flag72c.x, flag72c.y], [1, 1], 'flag stepped toward the nearest entrant');
 console.log('ok 72: ambiguous CURIOUS step is chosen by the actor before the turn passes');
 
+// 73. fastReach simulation must not write into the real debug log; fastMoveTo stops at the target
+s = G.createGame();
+s.entities.push({ id: 900, kind: 'word', noun: 'BABA', x: 0, y: 3 });
+s.entities.push({ id: 901, kind: 'word', prop: 'FAST', label: 'IS FAST', owner: 0, x: 1, y: 3 }); // BABA IS FAST
+G.ensureParsed(s);
+assert.ok(G.propsOf(s, baba(s)).FAST, 'BABA IS FAST parsed');
+const logLen = s.dlog.length;
+G.fastReach(s, baba(s), 0, 1);
+G.fastReach(s, baba(s), 1, 0);
+assert.strictEqual(s.dlog.length, logLen, 'fastReach does not log into the real dlog');
+assert.deepStrictEqual([baba(s).x, baba(s).y], [0, 4], 'real entity unmoved by the simulation');
+// fastMoveTo slides exactly to the tapped target and stops there
+s.selectedId = baba(s).id;
+const before = s.dlog.length;
+assert.strictEqual(G.fastMoveTo(s, 0, 1, 0, 2, 4), true, 'fast move accepted');
+assert.deepStrictEqual([baba(s).x, baba(s).y], [2, 4], 'stopped exactly at the target');
+const mvLines = s.dlog.slice(before).filter(l => l.startsWith('mv '));
+assert.strictEqual(mvLines.length, 2, 'exactly 2 step log lines, no phantom slides');
+console.log('ok 73: fastReach/fastMoveTo do not spam the debug log; FAST stops at the target');
+
 console.log('\nAll engine tests passed.');
