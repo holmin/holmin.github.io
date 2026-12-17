@@ -161,7 +161,7 @@ Live at https://holmin.github.io/baba/ — or open `index.html` locally.
     the rule — once out, the tile is no longer SQUARE). `SQUARE IS WIN` makes
     active property tiles win objects.
 - **Choosing which YOU moves:** when several things are YOU, you must pick one
-  (tap it or Tab) before moving; only one YOU thing sharing a space with a WIN
+  (tap it) before moving; only one YOU thing sharing a space with a WIN
   object is needed to win.
 - **Win:** when an object that is YOU shares a space with a different object
   that is WIN, the YOU object's controller wins. Word tiles never carry
@@ -201,7 +201,7 @@ Works with touch or mouse/keyboard; the board scales to the screen width.
   on-screen D-pad, arrow keys, WASD; the PULL toggle (in the D-pad) also pulls.
   All walkable tiles of all your things are highlighted at once; tap a tile only one
   thing can reach and it moves there directly (no choosing needed) — if several could
-  reach it, tap the thing (or Tab) first. A cell containing your own thing always
+  reach it, tap the thing first. A cell containing your own thing always
   selects it, never walks onto it
 - Place: tap a rule tile (tap it again to un-pick), then tap a highlighted cell
 - Keyboard: arrows/WASD = move · **Z = undo** · **N = new game** (rotates the starting player)

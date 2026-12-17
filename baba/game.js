@@ -1300,7 +1300,7 @@ function initUI() {
   function selected() {
     const yours = activeSelectable();
     let sel = S.entities.find(e => e.id === S.selectedId);
-    // with multiple YOUs there is no implicit choice — the PLAYER must tap one (or Tab)
+    // with multiple YOUs there is no implicit choice — the PLAYER must tap one
     if (!sel || !yours.includes(sel)) sel = yours.length === 1 ? yours[0] : null;
     if (sel) S.selectedId = sel.id;
     return sel;
@@ -1366,7 +1366,7 @@ function initUI() {
       return;
     }
     if (movers.length > 1) {
-      log(S, 'several of your things can walk there — tap the one to move first (or Tab)');
+      log(S, 'several of your things can walk there — tap the one to move first');
       render();
     }
   }
