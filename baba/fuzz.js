@@ -104,7 +104,26 @@ function playGame(seed) {
           ok = G.fastMoveTo(S, p, dx, dy, t[0], t[1]);
         } else ok = false;
       } else {
+        // pull invariant: if the move succeeds with pull on and the cell behind had a
+        // pullable thing, that thing must end up on the mover's origin cell
+        const before = S.entities.map(e => ({ ...e }));
+        const dlogMark = S.dlog.length;
         ok = G.moveSelected(S, p, dx, dy, pull);
+        if (ok && pull && dlogMark < 450) { // skip when the log is near its 500 cap (slice would be empty)
+          const mv = before.find(e => e.id === sel.id);
+          const behindCell = before.filter(e => !e.fixed && e.x === mv.x - dx && e.y === mv.y - dy);
+          if (behindCell.length) {
+            const b0 = behindCell[0];
+            const bp = G.propsOf(S, b0);
+            const strong = G.propsOf(S, mv).STRONG;
+            const pullable = !(bp.STOP && !strong) && !(bp.SCARED && !strong) && !((bp.SHUT && !bp.OPEN) && !strong) && !bp.WEAK;
+            if (pullable) {
+              // check the move-time log, not the final position (cascades may move it after)
+              const pulled = S.dlog.slice(dlogMark).some(l => l.includes('kind=pull') && l.includes('#' + b0.id));
+              if (!pulled) throw new Error(`seed=${seed} step=${step}: pull move but behind thing ${b0.type}#${b0.id} was not pulled (log: ${S.dlog.slice(dlogMark).join(' / ')})`);
+            }
+          }
+        }
       }
       if (!ok && rng() < 0.5) {
         // place a random tile at a random legal target

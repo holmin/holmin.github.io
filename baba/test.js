@@ -1496,4 +1496,17 @@ assert.doesNotThrow(() => G.act(s, 0, () => true), 'challenge countdown with sta
 assert.ok(s.over, 'game ended by the challenge countdown');
 console.log('ok 78: end() tolerates stale winner ranks after players drop out');
 
+// 79. FAST + pull: the first step of a slide pulls the thing behind; the rest of the slide does not
+s = G.createGame();
+s.entities.push({ id: 900, kind: 'word', noun: 'BABA', x: 0, y: 3 });
+s.entities.push({ id: 901, kind: 'word', prop: 'FAST', label: 'IS FAST', owner: 0, x: 1, y: 3 }); // BABA IS FAST
+baba(s).x = 0; baba(s).y = 2;
+const rock79 = s.entities.find(e => e.kind === 'object' && e.type === 'ROCK'); rock79.x = 0; rock79.y = 3; // behind when moving up
+G.ensureParsed(s);
+s.selectedId = baba(s).id;
+assert.strictEqual(G.fastMoveTo(s, 0, 0, -1, 0, 0, true), true, 'fast slide accepted with pull');
+assert.deepStrictEqual([baba(s).x, baba(s).y], [0, 0], 'slid to target');
+assert.deepStrictEqual([rock79.x, rock79.y], [0, 2], 'first step pulled the rock into the vacated cell');
+console.log('ok 79: FAST slide pulls on the first step when PULL is on');
+
 console.log('\nAll engine tests passed.');

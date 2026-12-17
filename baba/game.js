@@ -891,7 +891,7 @@ function moveSelected(S, p, dx, dy, pull) {
 }
 
 // FAST with an explicit destination square: slide toward (tx,ty), stop early if blocked
-function fastMoveTo(S, p, dx, dy, tx, ty) {
+function fastMoveTo(S, p, dx, dy, tx, ty, pull) {
   ensureParsed(S);
   const yours = yourThings(S, p);
   let sel = S.entities.find(e => e.id === S.selectedId);
@@ -899,8 +899,12 @@ function fastMoveTo(S, p, dx, dy, tx, ty) {
   if (!sel || !propsOf(S, sel).FAST) return false;
   return act(S, p, () => {
     dlog(S, `ACTION fast-move player=${p + 1} ent=${entName(sel)} dir=${dx},${dy} to=${tx},${ty}`);
-    let g = 0;
-    while ((sel.x !== tx || sel.y !== ty) && g++ < 20 && canMove(S, sel, dx, dy)) doMove(S, sel, dx, dy, false);
+    let g = 0, first = true;
+    // the first step may PULL (like a normal move); the slide itself never pulls
+    while ((sel.x !== tx || sel.y !== ty) && g++ < 20 && canMove(S, sel, dx, dy)) {
+      doMove(S, sel, dx, dy, first ? !!pull : false);
+      first = false;
+    }
     return sel.x === tx && sel.y === ty;
   });
 }
@@ -1329,8 +1333,8 @@ function initUI() {
       const sel = selected();
       if (sel) {
         const tdx = Math.sign(x - sel.x), tdy = Math.sign(y - sel.y);
-        const ok = fastMoveTo(S, S.turn, S.fastDir.dx, S.fastDir.dy, x, y)
-          || ((tdx !== 0) !== (tdy !== 0) && fastMoveTo(S, S.turn, tdx, tdy, x, y));
+        const ok = fastMoveTo(S, S.turn, S.fastDir.dx, S.fastDir.dy, x, y, pullOn)
+          || ((tdx !== 0) !== (tdy !== 0) && fastMoveTo(S, S.turn, tdx, tdy, x, y, pullOn));
         if (ok) S.fastDir = null;
       }
       render();
@@ -1349,7 +1353,7 @@ function initUI() {
       const mv = moversTo(S, S.turn, x, y).find(([th]) => th === explicit);
       if (mv) {
         const [th, dx, dy] = mv;
-        if (propsOf(S, th).FAST) fastMoveTo(S, S.turn, dx, dy, x, y);
+        if (propsOf(S, th).FAST) fastMoveTo(S, S.turn, dx, dy, x, y, pullOn);
         else moveSelected(S, S.turn, dx, dy, pullOn);
         render();
         return;
@@ -1364,7 +1368,7 @@ function initUI() {
     if (movers.length === 1) {
       const [th, dx, dy] = movers[0];
       S.selectedId = th.id;
-      if (propsOf(S, th).FAST) fastMoveTo(S, S.turn, dx, dy, x, y);
+      if (propsOf(S, th).FAST) fastMoveTo(S, S.turn, dx, dy, x, y, pullOn);
       else moveSelected(S, S.turn, dx, dy, pullOn);
       render();
       return;
