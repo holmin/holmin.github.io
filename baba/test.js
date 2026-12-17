@@ -1434,4 +1434,36 @@ const mvLines = s.dlog.slice(before).filter(l => l.startsWith('mv '));
 assert.strictEqual(mvLines.length, 2, 'exactly 2 step log lines, no phantom slides');
 console.log('ok 73: fastReach/fastMoveTo do not spam the debug log; FAST stops at the target');
 
+// 74. entity ids stay unique across undo over a game boundary (nextId is snapshotted)
+s = G.createGame();
+const maxId74 = Math.max(...s.entities.map(e => e.id));
+G.doPlace(s, 0, 0, 1, 4); // place a WIN tile -> consumes an id
+const s74 = G.newGame(s, s.level); // resets the id counter internally
+G.doPlace(s74, 0, 0, 2, 4);
+G.undo(s74); // back into game 1 — its entities still exist with their ids
+G.doPlace(s, 0, 0, 0, 2); // must not reuse an existing id
+const ids = s.entities.map(e => e.id);
+assert.strictEqual(new Set(ids).size, ids.length, 'no duplicate entity ids after undo across newGame');
+console.log('ok 74: no duplicate entity ids after undo across a game boundary');
+
+// 75. a push chain that wraps back onto the mover's own cell must not recurse forever
+s = G.createGame();
+s.entities.push({ id: 900, kind: 'word', noun: 'BABA', x: 0, y: 3 });
+s.entities.push({ id: 901, kind: 'word', prop: 'WRAP', label: 'IS WRAP', owner: 0, x: 1, y: 3 }); // BABA IS WRAP
+// rocks fill the wrap seam row: (4,0),(3,0),(2,0),(1,0); BABA at (0,0) moving left wraps into (4,0)
+for (const [x, y] of [[4, 0], [3, 0], [2, 0], [1, 0]]) s.entities.push({ id: 910 + x, kind: 'object', type: 'ROCK', x, y });
+baba(s).x = 0; baba(s).y = 0;
+G.ensureParsed(s);
+assert.doesNotThrow(() => G.canMove(s, baba(s), -1, 0), 'push cycle through the mover must terminate');
+console.log('ok 75: WRAP push chain through the mover terminates (no stack overflow)');
+
+// 76. debug log is capped at 500 lines, including NEW GAME / RULES CHANGED separators
+s = G.createGame();
+for (let i = 0; i < 600; i++) G.dlog(s, 'x' + i);
+assert.strictEqual(s.dlog.length, 500, 'dlog capped at exactly 500');
+for (let i = 0; i < 5; i++) s = G.newGame(s, s.level); // each adds a separator line
+assert.ok(s.dlog.length <= 500, 'separators also capped');
+assert.ok(s.dlog.some(m => m.includes('NEW GAME')), 'separator present');
+console.log('ok 76: debug log stays <= 500 lines across new games');
+
 console.log('\nAll engine tests passed.');

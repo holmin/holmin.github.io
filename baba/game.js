@@ -401,7 +401,7 @@ function dlog(S, msg) {
 function carryLog(from, to, label, note) {
   to.dlog = from.dlog || [];
   to._dseq = from._dseq || 0;
-  if (to.dlog) to.dlog.push('------ ' + label + ' ------');
+  if (to.dlog) dlog(to, '------ ' + label + ' ------'); // via dlog() so the 500-line cap still applies
   if (note) dlog(to, note);
 }
 function entName(e) {
@@ -413,7 +413,7 @@ function snapshot(S) {
     entities: S.entities, supply: S.supply, turn: S.turn, gameTurn: S.gameTurn,
     actionsLeft: S.actionsLeft, challenge: S.challenge, over: S.over,
     scenarioOver: S.scenarioOver, scenario: S.scenario, numPlayers: S.numPlayers, enabled: S.enabled,
-    selectedId: S.selectedId, placeIdx: S.placeIdx, _prevRules: S._prevRules, _thirstyPending: S._thirstyPending || [], _curiousPending: S._curiousPending || [], _pendingFinish: !!S._pendingFinish,
+    selectedId: S.selectedId, placeIdx: S.placeIdx, _prevRules: S._prevRules, _thirstyPending: S._thirstyPending || [], _curiousPending: S._curiousPending || [], _pendingFinish: !!S._pendingFinish, nextId,
     river: Array.from(S.river || RIVER), level: S.level, spawnOrder: S.spawnOrder, mods: S.mods, dev: S.dev,
     // NOTE: history is deliberately NOT embedded here (that would nest recursively
     // and explode JSON size); newGame attaches the chain explicitly at game boundaries
@@ -435,6 +435,7 @@ function undo(S) {
     S.history = h.prevHistory || [];
     const snap = JSON.parse(h.snap);
     Object.assign(S, snap);
+    if (typeof snap.nextId === 'number') nextId = snap.nextId; // keep ids unique after crossing the boundary
     if (Array.isArray(S.river)) S.river = new Set(S.river);
     ensureParsed(S);
     if (keepNet) S.net = keepNet;
@@ -443,6 +444,7 @@ function undo(S) {
   }
   const snap = JSON.parse(h);
   Object.assign(S, snap);
+  if (typeof snap.nextId === 'number') nextId = snap.nextId;
   if (Array.isArray(S.river)) S.river = new Set(S.river);
   ensureParsed(S);
   if (keepNet) S.net = keepNet;
@@ -628,7 +630,7 @@ function gather(S, m, e, dx, dy, list, dead) {
     else if (e !== m && propsOf(S, m).STRONG) { dead.add(e); return true; }
     else return false;
   }
-  const ents = entitiesAt(S, tx, ty).filter(o => o !== e && !o.fixed && !list.includes(o) && !dead.has(o)); // printed margin tiles never interact
+  const ents = entitiesAt(S, tx, ty).filter(o => o !== e && o !== m && !o.fixed && !list.includes(o) && !dead.has(o)); // never recurse into the mover (push cycle), margin tiles never interact
   const strong = !!propsOf(S, m).STRONG; // STRONG pushes even STOP / shut things
   for (const o of ents) {
     const p = propsOf(S, o);
@@ -1258,7 +1260,7 @@ if (typeof module !== 'undefined' && module.exports) {
     propsOf, isYou, isWin, youOwner, youOwners, isYouBy, entitiesAt, canMove, doMove, placeTargets, canPlace,
     doPlace, legalMoves, hasLegalAction, yourThings, act, moveSelected, place, challenge, newGame, changeRules, resign, histToJSON, histFromJSON,
     spendClock, resolve, undo, snapshot, setEnabled, activeChars, charAtRank, isRiverCell,
-    resolveCurious, resolveCascade, resolveThirsty, pickThirsty, thirstyOptions, setThirstyChooser, setCuriousChooser, pickCurious, bumpLoop,
+    resolveCurious, resolveCascade, resolveThirsty, pickThirsty, thirstyOptions, setThirstyChooser, setCuriousChooser, pickCurious, bumpLoop, dlog,
     fastMoveTo, fastReach, moversTo, walkTarget, wrapCoord, syncFixedTiles, resolveDestructive,
     riverAt, openedInCell,
     RIVER, HOME_CORNERS, CHARACTERS, DEFAULT_ENABLED, MODIFIERS, parseLevel, supplyFor, ALL_PROPS, CUSTOM_PROPS, SPRITE_IMG, typesOf,
