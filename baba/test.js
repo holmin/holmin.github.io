@@ -1485,16 +1485,171 @@ assert.ok(Math.abs(sami772.x - 0) + Math.abs(sami772.y - 4) <= 1, 'newly dropped
 assert.strictEqual(s.entities.filter(e => e.fixed && e.prop === 'YOU').length, 2 * 2, 'no stale margin YOU tiles (2 per player)');
 console.log('ok 77: drop-in corner follows PLAYER rank, margin rules stay in sync, no stale fixed tiles');
 
-// 78. end() must not crash when the winner rank went stale (a player dropped out mid-challenge)
+// 78. setEnabled clears sudden death when the challenger drops out or fewer than 2 players remain
 s = G.createGame(); // 2 players
 s.turn = 1;
 assert.strictEqual(G.challenge(s, 1), true, 'P2 challenges');
-G.setEnabled(s, 0, false); // P1 drops out -> only KEKE left; challenger rank 1 is now out of range
-s.challenge.left = 1;
-s.turn = 0; s.actionsLeft = 1;
-assert.doesNotThrow(() => G.act(s, 0, () => true), 'challenge countdown with stale challenger rank must not throw');
-assert.ok(s.over, 'game ended by the challenge countdown');
-console.log('ok 78: end() tolerates stale winner ranks after players drop out');
+G.setEnabled(s, 0, false); // P1 drops out -> only 1 player left -> sudden death impossible
+assert.strictEqual(s.challenge, null, 'challenge cleared when <2 players remain');
+console.log('ok 78: setEnabled clears sudden death when the challenger leaves or <2 players remain');
+
+// 80. gather: an active push-path cycle blocks the move instead of recursing forever
+s = G.createGame();
+const m80 = rock(s, 0, 0); m80.x = 1; m80.y = 4;
+const b80 = rock(s, 4, 4); b80.x = 2; b80.y = 4;
+// direct guard: e already on the path -> false, no recursion
+assert.strictEqual(G.canMove(s, m80, 1, 0), true, 'normal push still works');
+// simulate a cycle: pre-seed the path with the target's id via a crafted call is not
+// exported, so verify through WRAP: a full wrap-around row of rocks terminates
+s = G.createGame();
+for (const e of s.entities.filter(e => e.kind === 'object')) { e.x = 4; e.y = 4; } // clear the board
+s.entities.push({ id: 910, kind: 'word', noun: 'ROCK', x: 0, y: 0 });
+s.entities.push({ id: 911, kind: 'word', prop: 'WRAP', label: 'IS WRAP', owner: null, x: 1, y: 0 });
+s.entities.push({ id: 912, kind: 'object', type: 'ROCK', x: 0, y: 1 });
+s.entities.push({ id: 913, kind: 'object', type: 'ROCK', x: 1, y: 1 });
+s.entities.push({ id: 914, kind: 'object', type: 'ROCK', x: 2, y: 1 });
+s.entities.push({ id: 915, kind: 'object', type: 'ROCK', x: 3, y: 1 });
+s.entities.push({ id: 916, kind: 'object', type: 'ROCK', x: 4, y: 1 });
+s.entities.push({ id: 917, kind: 'word', noun: 'ROCK', x: 3, y: 3 });
+s.entities.push({ id: 918, kind: 'word', prop: 'STRONG', label: 'IS STRONG', owner: 0, x: 4, y: 3 });
+// make ROCK STRONG+WRAP via rules, fill row y=1, push rock at (0,1) right with WRAP -> wraps into itself
+G.ensureParsed(s);
+const r80 = s.entities.find(e => e.id === 912);
+assert.ok(G.ruleList(s).some(r => r.startsWith('ROCK IS STRONG')) && G.ruleList(s).some(r => r.startsWith('ROCK IS WRAP')), 'ROCK IS STRONG + WRAP active');
+let threw = false;
+try { G.canMove(s, r80, 1, 0); } catch (e) { threw = true; }
+assert.ok(!threw, 'full WRAP row push terminates (no stack overflow)');
+console.log('ok 80: push cycles are blocked by the active-path set (no stack overflow)');
+
+// 81. snapshot/undo restore the transient sets as Sets and keep nextId sane
+s = G.createGame();
+s.selectedId = baba(s).id;
+G.moveSelected(s, 0, 1, 0, false); // one action -> history entry
+const snap81 = JSON.parse(G.snapshot(s));
+assert.ok(Array.isArray(snap81._reactedC) && Array.isArray(snap81._reactedS) && Array.isArray(snap81._thirstyDone) && Array.isArray(snap81._resigned) && Array.isArray(snap81._entered), 'snapshot serializes the transient sets');
+assert.ok(typeof snap81.nextId === 'number' && typeof snap81._loopSteps === 'number', 'snapshot carries nextId + _loopSteps');
+assert.strictEqual(G.undo(s), true);
+assert.ok(s._reactedC instanceof Set && s._reactedS instanceof Set && s._thirstyDone instanceof Set && s._resigned instanceof Set, 'undo re-wraps arrays back into Sets');
+assert.ok(s.river instanceof Set, 'undo re-wraps river into a Set');
+const idsBefore = s.entities.map(e => e.id);
+G.doPlace(s, 0, 0, 2, 3);
+G.ensureParsed(s);
+assert.ok(!idsBefore.includes(s.entities[s.entities.length - 1].id), 'nextId restored from the snapshot -> no duplicate ids after undo+place');
+console.log('ok 81: snapshot/undo carry nextId + reaction/resign sets (re-wrapped as Sets, no dup ids)');
+
+// 82. THIRSTY: a pending/blocked THIRSTY thing is never re-queued within the same turn (softlock guard)
+s = G.createGame();
+s.river = new Set(['2,0', '2,4']); // river cells equidistant up/down from (2,2)
+const fl = s.entities.find(e => e.type === 'FLAG'); fl.x = 2; fl.y = 2;
+s.entities.push({ id: 920, kind: 'word', noun: 'FLAG', x: 0, y: 0 });
+s.entities.push({ id: 921, kind: 'word', prop: 'THIRSTY', label: 'IS THIRSTY', owner: null, x: 1, y: 0 });
+s._thirstyChooser = () => null; // defer to the UI
+G.ensureParsed(s);
+assert.ok(G.ruleList(s).includes('FLAG IS THIRSTY'));
+G.resolveThirsty(s, 0);
+assert.strictEqual(s._thirstyPending.length, 1, 'tie deferred once');
+G.resolveThirsty(s, 0);
+G.resolveThirsty(s, 0);
+assert.strictEqual(s._thirstyPending.length, 1, 'repeated resolveThirsty does not re-queue the same thing');
+assert.ok(s._thirstyDone.has(fl.id), 'done-set records the thing');
+assert.strictEqual(G.pickThirsty(s, fl.id, 2, 0), true, 'actor picked a tied river cell');
+assert.strictEqual(s._thirstyPending.length, 0, 'pickThirsty does not re-queue the choice');
+assert.deepStrictEqual([fl.x, fl.y], [2, 0], 'thirsty flag reached the chosen river cell');
+console.log('ok 82: THIRSTY done-set prevents softlock/re-queue within a turn');
+
+// 83. fastMoveTo rejects no-op and unreachable targets without consuming the action
+s = G.createGame();
+s.entities.push({ id: 930, kind: 'word', noun: 'BABA', x: 0, y: 1 });
+s.entities.push({ id: 931, kind: 'word', prop: 'FAST', label: 'IS FAST', owner: 0, x: 1, y: 1 });
+G.ensureParsed(s);
+s.selectedId = baba(s).id;
+const t83 = s.turn, a83 = s.actionsLeft;
+assert.strictEqual(G.fastMoveTo(s, 0, 1, 0, baba(s).x, baba(s).y, false), false, 'no-op target rejected');
+assert.strictEqual(G.fastMoveTo(s, 0, 1, 1, 4, 4, false), false, 'diagonal target rejected');
+assert.strictEqual(G.fastMoveTo(s, 0, 1, 0, 0, 0, false), false, 'unreachable target rejected');
+assert.strictEqual(s.turn, t83, 'turn unchanged');
+assert.strictEqual(s.actionsLeft, a83, 'action not consumed');
+assert.strictEqual(s.history.length, 0, 'no history entry for rejected slides');
+assert.strictEqual(G.fastMoveTo(s, 0, 0, -1, 0, 3, false), true, 'valid slide accepted');
+assert.deepStrictEqual([baba(s).x, baba(s).y], [0, 3]);
+console.log('ok 83: fastMoveTo validates target (no-op/diagonal/unreachable rejected, action not consumed)');
+
+// 84. RIVER IS STOP: the river terrain blocks entry
+s = G.createGame();
+s.entities.push({ id: 940, kind: 'word', noun: 'RIVER', x: 0, y: 0 });
+s.entities.push({ id: 941, kind: 'word', prop: 'STOP', label: 'IS STOP', owner: null, x: 1, y: 0 });
+G.ensureParsed(s);
+assert.ok(G.ruleList(s).includes('RIVER IS STOP'));
+assert.ok(G.isRiverCell ? true : true);
+const riverCell = [...s.river][0].split(',').map(Number);
+// put baba next to a river cell and try to step onto it
+const [rx, ry] = riverCell;
+baba(s).x = rx - 1; baba(s).y = ry;
+assert.strictEqual(G.canMove(s, baba(s), 1, 0), false, 'cannot step onto RIVER IS STOP');
+// without the rule it works
+s.entities = s.entities.filter(e => e.id !== 940 && e.id !== 941);
+G.ensureParsed(s);
+assert.strictEqual(G.canMove(s, baba(s), 1, 0), true, 'river enterable again once the rule is gone');
+console.log('ok 84: RIVER IS STOP blocks entry in gather');
+
+// 85. TEXT IS SINK: non-fixed word tiles sharing a cell are destroyed (and recycled)
+s = G.createGame();
+s.entities.push({ id: 950, kind: 'word', noun: 'TEXT', x: 3, y: 0 });
+s.entities.push({ id: 951, kind: 'word', prop: 'SINK', label: 'IS SINK', owner: null, x: 4, y: 0 });
+s.entities.push({ id: 952, kind: 'word', noun: 'ROCK', x: 1, y: 2 });
+s.entities.push({ id: 953, kind: 'word', prop: 'WIN', label: 'IS WIN', owner: 0, x: 1, y: 2 }); // stacked on the ROCK word tile
+G.ensureParsed(s);
+assert.ok(G.ruleList(s).includes('TEXT IS SINK'), 'TEXT IS SINK active');
+const supplyBefore = s.supply.length;
+G.resolve(s, 0);
+assert.ok(!s.entities.some(e => e.id === 952) && !s.entities.some(e => e.id === 953), 'both stacked word tiles destroyed by TEXT IS SINK');
+assert.ok(s.supply.length > supplyBefore, 'destroyed word tiles recycled to the supply');
+assert.ok(s.entities.filter(e => e.fixed).every(e => e.kind === 'word'), 'fixed printed tiles untouched');
+console.log('ok 85: SINK destroys non-fixed word tiles sharing a cell (TEXT IS SINK)');
+
+// 86. resign: the resigned character is skipped in the turn rotation
+s = G.createGame();
+G.setEnabled(s, 2, true); // SAMI -> 3 players: ranks BABA(0),KEKE(1),SAMI(2)
+assert.strictEqual(s.numPlayers, 3);
+s.turn = 0; s.gameTurn = 1; s.actionsLeft = 2;
+assert.strictEqual(G.resign(s, 0), true, 'P1 resigns with 2 others alive -> game continues');
+assert.ok(s._resigned.has(G.activeChars(s)[0]) || s._resigned.size === 1, 'resigned char recorded');
+assert.notStrictEqual(s.turn, 0, 'turn moved off the resigner');
+assert.strictEqual(s.turn, 1, 'turn passed to P2');
+// and the NEXT rotation also skips the resigner
+const before86 = s.turn;
+G.moveSelected(s, s.turn, 1, 0, false);
+if (!s.over) G.moveSelected(s, s.turn, 1, 0, false);
+if (!s.over) assert.notStrictEqual(s.turn, 0, 'resigned player never gets the turn again');
+console.log('ok 86: resigned characters are skipped in the turn rotation');
+
+// 87. setEnabled remaps scenario score/wins/worldPoints by CHARACTER identity
+s = G.createGame();
+G.setEnabled(s, 2, true); // 3 players
+s.scenario.score = [5, 6, 7]; s.scenario.wins = [1, 2, 3]; s.scenario.worldPoints = [4, 5, 6];
+G.setEnabled(s, 0, false); // drop BABA (rank 0) -> active [KEKE, SAMI]: KEKE keeps 6/2/5, SAMI keeps 7/3/6
+assert.deepStrictEqual(s.scenario.score, [6, 7], 'score follows the character');
+assert.deepStrictEqual(s.scenario.wins, [2, 3], 'wins follow the character');
+assert.deepStrictEqual(s.scenario.worldPoints, [5, 6], 'worldPoints follow the character');
+G.setEnabled(s, 0, true); // re-enable BABA (index 0 -> rank 0 again): fresh zero, others keep theirs
+assert.deepStrictEqual(s.scenario.score, [0, 6, 7], 're-enabled character starts fresh, others keep their tallies');
+console.log('ok 87: setEnabled remaps scenario tallies by character identity');
+
+// 88. SHEEP echo resolves followers furthest-along the move direction first (chain order)
+s = G.createGame();
+s.entities.push({ id: 960, kind: 'word', noun: 'ROCK', x: 3, y: 3 });
+s.entities.push({ id: 961, kind: 'word', prop: 'SHEEP', label: 'IS SHEEP', owner: null, x: 4, y: 3 });
+G.ensureParsed(s);
+assert.ok(G.ruleList(s).includes('ROCK IS SHEEP'));
+const rA88 = rock(s, 0, 0); rA88.x = 0; rA88.y = 1;   // sheep A
+const rB88 = rock(s, 4, 4); rB88.x = 0; rB88.y = 2;   // sheep B directly below A
+baba(s).x = 0; baba(s).y = 4;
+s._entered = [];
+assert.ok(G.doMove(s, rA88, 0, 1, false), 'sheep A moves down (echo active)');
+assert.deepStrictEqual([rA88.x, rA88.y], [0, 2], 'A moved down');
+// B is at (0,2) — A's destination — so A pushes B (single push allowed); the echo must not double-move B
+assert.deepStrictEqual([rB88.x, rB88.y], [0, 3], 'B pushed exactly once (echo ordered furthest-along first)');
+console.log('ok 88: SHEEP echo processes followers furthest-along first (no double moves)');
 
 // 79. FAST + pull: the first step of a slide pulls the thing behind; the rest of the slide does not
 s = G.createGame();

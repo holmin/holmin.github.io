@@ -161,6 +161,7 @@ function createGame(enabled, scenario, levelId) {
     log: [], rules: [], _prevRules: [], history: [],
     river: new Set(RIVER),
     _loopSteps: 0, _thirstyPending: [], _thirstyChooser: UI_THIRSTY_CHOOSER, _curiousPending: [], _curiousChooser: UI_CURIOUS_CHOOSER, _pendingFinish: false,
+    _resigned: new Set(), _thirstyDone: new Set(),
     dlog: [], _dseq: 0,
   };
   S.mods = pl.mods; S.dev = pl.dev;
@@ -274,6 +275,7 @@ function setEnabled(S, ci, on) {
   if (on) {
     const rank = newActive.indexOf(ci);
     S.spawnOrder.push(ci);
+    if (S._resigned) S._resigned.delete(ci); // re-enabled character rejoins the turn rotation
     // the home corner follows the PLAYER rank (active order = button order), same as
     // the margin rules and charAtRank — NOT the click order, so labels and corners agree
     const [cx, cy] = HOME_CORNERS[rank];
@@ -286,7 +288,7 @@ function setEnabled(S, ci, on) {
       if (e.kind === 'word' && e.owner !== undefined && e.owner !== null && oldActive[e.owner] === ci) return false;
       return true;
     });
-    if (S.challenge && oldActive[S.challenge.challenger] === ci) S.challenge = null;
+    if (S.challenge && (oldActive[S.challenge.challenger] === ci || newActive.length < 2)) S.challenge = null; // sudden death needs the challenger and 2 players
     if (S.turn >= newActive.length) S.turn = 0;
     log(S, `${c.emoji} ${c.name} drops out`);
   }
@@ -296,10 +298,14 @@ function setEnabled(S, ci, on) {
   S.numPlayers = newActive.length;
   syncFixedTiles(S);
   S.scenario.numPlayers = newActive.length;
+  // scenario score/wins/world points/clocks follow the CHARACTER, not the rank:
+  // remap each old rank's value onto that character's new rank (new characters start fresh)
   for (const key of ['score', 'wins', 'worldPoints', 'clocks']) {
     const a = S.scenario[key];
-    while (a.length < newActive.length) a.push(key === 'clocks' ? true : 0);
-    a.length = newActive.length;
+    S.scenario[key] = newActive.map(nc => {
+      const oldRank = oldActive.indexOf(nc);
+      return (oldRank >= 0 && oldRank < a.length) ? a[oldRank] : (key === 'clocks' ? true : 0);
+    });
   }
   if (S.selectedId) {
     const sel = S.entities.find(e => e.id === S.selectedId);
@@ -416,6 +422,7 @@ function snapshot(S) {
     actionsLeft: S.actionsLeft, challenge: S.challenge, over: S.over,
     scenarioOver: S.scenarioOver, scenario: S.scenario, numPlayers: S.numPlayers, enabled: S.enabled,
     selectedId: S.selectedId, placeIdx: S.placeIdx, _prevRules: S._prevRules, _thirstyPending: S._thirstyPending || [], _curiousPending: S._curiousPending || [], _pendingFinish: !!S._pendingFinish, nextId,
+    _entered: S._entered || [], _reactedC: Array.from(S._reactedC || []), _reactedS: Array.from(S._reactedS || []), _loopSteps: S._loopSteps || 0, _thirstyDone: Array.from(S._thirstyDone || []), _resigned: Array.from(S._resigned || []),
     river: Array.from(S.river || RIVER), level: S.level, spawnOrder: S.spawnOrder, mods: S.mods, dev: S.dev,
     // NOTE: history is deliberately NOT embedded here (that would nest recursively
     // and explode JSON size); newGame attaches the chain explicitly at game boundaries
@@ -425,6 +432,17 @@ function snapshot(S) {
 function pushHistory(S, before) {
   S.history.unshift(before);
   if (S.history.length > 500) S.history.pop();
+}
+
+// Sets don't survive JSON — after restoring a snapshot, re-wrap the array forms
+// back into Sets and restore the global id counter (keeps ids unique after undo/restore)
+function normalizeSets(S, snap) {
+  if (typeof snap.nextId === 'number') nextId = snap.nextId;
+  if (Array.isArray(S.river)) S.river = new Set(S.river);
+  if (Array.isArray(S._reactedC)) S._reactedC = new Set(S._reactedC);
+  if (Array.isArray(S._reactedS)) S._reactedS = new Set(S._reactedS);
+  if (Array.isArray(S._thirstyDone)) S._thirstyDone = new Set(S._thirstyDone);
+  if (Array.isArray(S._resigned)) S._resigned = new Set(S._resigned);
 }
 
 function undo(S) {
@@ -437,8 +455,7 @@ function undo(S) {
     S.history = h.prevHistory || [];
     const snap = JSON.parse(h.snap);
     Object.assign(S, snap);
-    if (typeof snap.nextId === 'number') nextId = snap.nextId; // keep ids unique after crossing the boundary
-    if (Array.isArray(S.river)) S.river = new Set(S.river);
+    normalizeSets(S, snap); // nextId + river + reaction/resign sets re-wrapped from JSON arrays
     ensureParsed(S);
     if (keepNet) S.net = keepNet;
     log(S, '↩ undone');
@@ -446,8 +463,7 @@ function undo(S) {
   }
   const snap = JSON.parse(h);
   Object.assign(S, snap);
-  if (typeof snap.nextId === 'number') nextId = snap.nextId;
-  if (Array.isArray(S.river)) S.river = new Set(S.river);
+  normalizeSets(S, snap);
   ensureParsed(S);
   if (keepNet) S.net = keepNet;
   log(S, '↩ undone');
@@ -534,9 +550,13 @@ function resolveDestructive(S, actor) {
     const dead = new Set();
     const riverDead = [];
     for (const e of S.entities) {
-      if (e.kind !== 'object') continue;
       const p = propsOf(S, e);
       const cell = entitiesAt(S, e.x, e.y);
+      if (e.kind !== 'object') {
+        // word tiles sink too (TEXT IS SINK etc.) — fixed printed tiles never do
+        if (!e.fixed && p.SINK && cell.length > 1) dead.add(e.id);
+        continue;
+      }
       if (p.SINK && cell.length > 1) dead.add(e.id);
       // MELT is destroyed by HOT — including RIVER IS HOT: a MELT thing standing on the river
       if (p.MELT && (p.HOT || (riverP.HOT && riverAt(S, e.x, e.y)) || cell.some(o => o !== e && propsOf(S, o).HOT))) dead.add(e.id);
@@ -577,7 +597,7 @@ function resolve(S, actor) {
     }
     if (won) for (const ow of youOwners(S, e)) winners.add(ow);
   }
-  if (winners.size === 2) end(S, actor, 'both YOU on WIN — last action wins');
+  if (winners.size >= 2) end(S, actor, 'both YOU on WIN — last action wins');
   else if (winners.size === 1) end(S, [...winners][0], 'YOU shared a space with WIN');
 
   // a PLAYER whose YOU things were all destroyed loses (videogame DEFEAT/SINK)
@@ -621,7 +641,10 @@ function enterableProp(p) { return !!(p.OPEN || p.SINK || p.DEFEAT || p.MELT); }
 // not pushed (OPEN also opens SHUT things it touches); WEAK = destroyed when
 // pushed (collected in `dead`, the chain passes through its cell).
 function wrapCoord(v, lim) { return (v % lim + lim) % lim; }
-function gather(S, m, e, dx, dy, list, dead) {
+function gather(S, m, e, dx, dy, list, dead, path) {
+  path = path || new Set();
+  if (path.has(e.id)) return false; // e is already on the active push path — a cycle blocks the whole move (no infinite recursion)
+  path.add(e.id);
   let tx = e.x + dx, ty = e.y + dy;
   if (tx < 0 || ty < 0 || tx >= W || ty >= H) {
     // WRAP: off the grid -> wrap to the other side (the printed margin tiles
@@ -632,8 +655,10 @@ function gather(S, m, e, dx, dy, list, dead) {
     else if (e !== m && propsOf(S, m).STRONG) { dead.add(e); return true; }
     else return false;
   }
-  const ents = entitiesAt(S, tx, ty).filter(o => o !== e && o !== m && !o.fixed && !list.includes(o) && !dead.has(o)); // never recurse into the mover (push cycle), margin tiles never interact
   const strong = !!propsOf(S, m).STRONG; // STRONG pushes even STOP / shut things
+  // RIVER IS STOP: the river terrain itself blocks entry (STRONG pushes STOP things, not terrain)
+  if (riverAt(S, tx, ty) && (S._propMap['RIVER'] || {}).STOP && !strong) return false;
+  const ents = entitiesAt(S, tx, ty).filter(o => o !== e && o !== m && !o.fixed && !list.includes(o) && !dead.has(o)); // never recurse into the mover (push cycle), margin tiles never interact
   for (const o of ents) {
     const p = propsOf(S, o);
     if (p.STOP && !strong) return false;
@@ -644,11 +669,11 @@ function gather(S, m, e, dx, dy, list, dead) {
     if (stackable(S, m, o)) continue;
     if (enterableProp(p)) continue; // enterable things are entered, not pushed
     if (p.WEAK) {
-      if (!gather(S, m, o, dx, dy, list, dead)) return false;
+      if (!gather(S, m, o, dx, dy, list, dead, path)) return false;
       dead.add(o);
       continue;
     }
-    if (!gather(S, m, o, dx, dy, list, dead)) return false;
+    if (!gather(S, m, o, dx, dy, list, dead, path)) return false;
   }
   for (const o of ents) {
     const p = propsOf(S, o);
@@ -717,8 +742,10 @@ function doMove(S, m, dx, dy, pull) {
     if (pulled) movers.push([pulled, dx, dy]); // a pulled thing also moves in the mover's direction (into the vacated cell)
     for (const [e, edx, edy] of movers) {
       if (!S.entities.includes(e) || !propsOf(S, e).SHEEP) continue;
-      for (const o of S.entities.slice()) {
-        if (o === e || movedIds.has(o.id) || o.fixed || !propsOf(S, o).SHEEP) continue;
+      const followers = S.entities.slice()
+        .filter(o => o !== e && !movedIds.has(o.id) && !o.fixed && propsOf(S, o).SHEEP)
+        .sort((a, b) => (b.x * edx + b.y * edy) - (a.x * edx + a.y * edy)); // furthest along the move direction first, so push chains resolve in order
+      for (const o of followers) {
         let tx = o.x + edx, ty = o.y + edy;
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) {
           if (!propsOf(S, o).WRAP) continue;
@@ -828,6 +855,7 @@ function act(S, p, fn) {
   S._reactedC = new Set();
   S._reactedS = new Set();
   S._pendingFinish = false;
+  S._thirstyDone = new Set(); // each THIRSTY thing resolves at most once per turn
   if (!fn()) { S._entered = []; return false; }
   pushHistory(S, before);
   S.actionsLeft--;
@@ -846,6 +874,14 @@ function act(S, p, fn) {
   return true;
 }
 
+// next player in turn order, skipping resigned characters
+function nextTurn(S, from) {
+  let t = (from + 1) % S.numPlayers;
+  let g = 0;
+  while (S._resigned && S._resigned.has(activeChars(S)[t]) && g++ <= S.numPlayers) t = (t + 1) % S.numPlayers;
+  return t;
+}
+
 // the tail of an action: challenge countdown / end-of-turn (THIRSTY, turn pass) / cannot-act loss
 function finishAction(S, p) {
   if (S.challenge) {
@@ -859,7 +895,7 @@ function finishAction(S, p) {
     resolveThirsty(S, p);
     if (!S.over) { resolveCascade(S, p); resolve(S, p); }
     S._entered = [];
-    S.turn = (S.turn + 1) % S.numPlayers;
+    S.turn = nextTurn(S, S.turn); // resigned players are skipped
     S.gameTurn++;
     S.actionsLeft = S.gameTurn === 0 ? 1 : 2;
     S.selectedId = null;
@@ -897,6 +933,10 @@ function fastMoveTo(S, p, dx, dy, tx, ty, pull) {
   let sel = S.entities.find(e => e.id === S.selectedId);
   if (!sel || !yours.includes(sel)) sel = yours[0];
   if (!sel || !propsOf(S, sel).FAST) return false;
+  if (sel.x === tx && sel.y === ty) return false; // no-op slide rejected
+  if ((dx !== 0) === (dy !== 0)) return false; // slide must be axis-aligned
+  // the destination must be a cell the FAST slide can actually reach (checked on a clone)
+  if (!fastReach(S, sel, dx, dy).some(([cx, cy]) => cx === tx && cy === ty)) return false;
   return act(S, p, () => {
     dlog(S, `ACTION fast-move player=${p + 1} ent=${entName(sel)} dir=${dx},${dy} to=${tx},${ty}`);
     let g = 0, first = true;
@@ -940,7 +980,7 @@ function moversTo(S, p, x, y) {
 
 // cells a FAST thing could slide to in direction (dx,dy) — computed on a clone
 function fastReach(S, sel, dx, dy) {
-  const S2 = { ...S, entities: S.entities.map(e => ({ ...e })), _entered: null, dlog: null }; // dlog nulled: simulated slide must not pollute the real debug log
+  const S2 = { ...S, entities: S.entities.map(e => ({ ...e })), supply: S.supply.slice(), river: new Set(S.river || []), _entered: null, dlog: null, history: [] }; // clone all mutable state; dlog nulled: the simulated slide must not pollute the real debug log
   const m = S2.entities.find(e => e.id === sel.id);
   const cells = [];
   let g = 0;
@@ -1130,9 +1170,12 @@ function moveToward(S, e, tx, ty, actor) {
 }
 function resolveThirsty(S, actor) {
   ensureParsed(S);
+  S._thirstyDone = S._thirstyDone || new Set();
   for (const e of S.entities.slice()) {
     if (S.over) return;
     if (e.fixed || !propsOf(S, e).THIRSTY) continue;
+    if (S._thirstyDone.has(e.id)) continue; // already handled this turn — never re-queue (softlock guard)
+    S._thirstyDone.add(e.id);
     if (riverAt(S, e.x, e.y)) continue;
     const opts = thirstyOptions(S, e);
     if (!opts.length) continue;
@@ -1202,7 +1245,7 @@ function challenge(S, p) {
   }
   pushHistory(S, snapshot(S));
   S.challenge = { challenger: p, left: 10 };
-  S.turn = (p + 1) % S.numPlayers;
+  S.turn = nextTurn(S, p); // sudden death: opponent's turn, skipping resigned players
   S.actionsLeft = 2;
   S.placeIdx = null;
   const opp = S.turn;
@@ -1221,6 +1264,8 @@ function resign(S, p) {
   if (S._curiousPending && S._curiousPending.length) return false;
   if (S.net && S.net.myIndex !== undefined && S.net.myIndex !== p) return false; // online: only your own turns
   pushHistory(S, snapshot(S));
+  S._resigned = S._resigned || new Set();
+  S._resigned.add(activeChars(S)[p]); // resigned characters are skipped in the turn rotation
   const name = charAtRank(S, p).name;
   const mine = S.entities.filter(e => !e.fixed && isYouBy(S, e, p));
   if (mine.length) S.entities = S.entities.filter(e => !mine.includes(e));
@@ -1405,7 +1450,9 @@ function initUI() {
     S.selectedId = sel.id;
     if (propsOf(S, sel).FAST) { // FAST: ask for a direction, then a destination square
       S.fastDir = { dx, dy };
-      log(S, `FAST: ${CHARACTERS.find(c => c.noun === sel.type).name} — now tap a highlighted square to slide there (Esc cancels)`);
+      const fch = CHARACTERS.find(c => c.noun === sel.type);
+      const fname = fch ? fch.name : (sel.prop ? 'IS ' + sel.prop : (sel.noun || 'thing'));
+      log(S, `FAST: ${fname} — now tap a highlighted square to slide there`);
       render();
       return;
     }
@@ -1515,10 +1562,10 @@ function initUI() {
     const cur = S.numPlayers > 0 ? charAtRank(S, S.turn) : null;
     if (S.over) {
       const w = S.over.winner;
-      const wch = w === null ? null : charAtRank(S, w);
+      const wch = (w === null || !activeChars(S)[w]) ? null : charAtRank(S, w); // stale winner rank (players changed) must not crash
       turnEl.innerHTML = w === null
         ? `🤝 DRAW — ${S.over.reason}`
-        : `<span style="color:${wch.color}">${spriteImg(wch.noun)} ${wch.name} (PLAYER ${w + 1}) WINS</span> — ${S.over.reason}`;
+        : (wch ? `<span style="color:${wch.color}">${spriteImg(wch.noun)} ${wch.name} (PLAYER ${w + 1}) WINS</span> — ${S.over.reason}` : S.over.reason);
     } else if (S.challenge) {
       const opp = (S.challenge.challenger + 1) % S.numPlayers;
       const och = charAtRank(S, opp);
@@ -1527,6 +1574,8 @@ function initUI() {
       turnEl.textContent = 'no players enabled — toggle someone on above';
     } else {
       turnEl.innerHTML = `<span style="color:${cur.color}">${spriteImg(cur.noun)} ${cur.name} (PLAYER ${S.turn + 1})</span> — actions: ${'●'.repeat(S.actionsLeft)}${'○'.repeat(Math.max(0, (S.gameTurn === 0 ? 1 : 2) - S.actionsLeft))}`;
+    }
+    if (!S.over) { // pending-choice prompts also show during sudden death
       if (S._thirstyPending && S._thirstyPending.length) turnEl.innerHTML += ' — <b>THIRSTY</b>: tap a highlighted water cell';
       if (S._curiousPending && S._curiousPending.length) turnEl.innerHTML += ' — <b>CURIOUS</b>: you decide — tap a highlighted cell';
     }
@@ -1565,11 +1614,11 @@ function initUI() {
       let html = '';
       if (S.over) {
         const w = S.over.winner;
-        const wch = w === null ? null : charAtRank(S, w);
-        html += w === null
+        const wch = (w === null || !activeChars(S)[w]) ? null : charAtRank(S, w); // stale winner rank must not crash
+        html += (w === null || !wch)
           ? `<div class="big">🤝 DRAW</div><div class="sub">${S.over.reason}</div>`
           : `<div class="big" style="color:${wch.color}">${spriteImg(wch.noun)} ${wch.name} (PLAYER ${w + 1}) wins the game!</div><div class="sub">${S.over.reason}</div>`;
-        html += `<div class="sub">(N) new game — the loser swaps one card and picks who starts</div>`;
+        html += `<div class="sub">(N) new game — the starting player rotates</div>`;
       }
       ov.innerHTML = html;
     } else {
@@ -1593,9 +1642,10 @@ function initUI() {
     KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0],
   };
   window.addEventListener('keydown', (e) => {
+    if (e.target && /^(SELECT|INPUT|BUTTON|TEXTAREA)$/.test(e.target.tagName)) return; // don't hijack keys while typing in a field
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     if (e.code === 'KeyN') { // N = new game (rotates the starting player)
-      S = newGame(S, levelId);
+      S = newGame(S, S.level || levelId); // keep the CURRENT level, not a stale local
       if (NET) S.net = NET;
       render();
       return;
@@ -1646,7 +1696,7 @@ function initUI() {
   document.getElementById('btn-challenge').addEventListener('click', () => { challenge(S, S.turn); render(); });
   document.getElementById('btn-resign').addEventListener('click', () => { resign(S, S.turn); render(); });
   document.getElementById('btn-newgame').addEventListener('click', () => {
-    S = newGame(S, levelId); // rotates the starting player
+    S = newGame(S, S.level || levelId); // rotates the starting player (keep the current level)
     if (NET) S.net = NET;
     render();
   });
@@ -1688,7 +1738,7 @@ function initUI() {
     const snap = JSON.parse(d.snap);
     Object.assign(S, snap);
     if (keepNet) S.net = keepNet;
-    if (Array.isArray(S.river)) S.river = new Set(S.river);
+    normalizeSets(S, snap); // nextId + river + reaction/resign sets re-wrapped from JSON arrays
     S.history = histFromJSON(d.hist || []);
     if (d.dlog) S.dlog = d.dlog;
     ensureParsed(S);
@@ -1706,7 +1756,7 @@ function initUI() {
     try { localStorage.removeItem(SAVEKEY); } catch (e) {}
     if (NET && NET.ws) { try { NET.ws.close(); } catch (e) {} }
     NET = null;
-    history.replaceState(null, '', location.pathname); // drop any #room=CODE
+    history.replaceState(null, '', location.pathname + location.search); // drop any #room=CODE but keep the query string (?slot=, ?net=1)
     mod1.value = 'none';
     mod2.value = 'none';
     devChk.checked = false;
@@ -1741,7 +1791,8 @@ function initUI() {
     // still composes with up to two modifier cards (e.g. their RIVER IS HOT rule)
     S.dev = devChk.checked;
     S.level = currentLevelId();
-    S.supply = supplyFor(S.level);
+    // the supply is intentionally NOT reset here — toggling dev only switches
+    // infinite vs. consumed tiles for future placements/recycling
     dlog(S, `ACTION checkbox dev=${devChk.checked}`);
     render();
   });
