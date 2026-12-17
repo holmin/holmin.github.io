@@ -273,8 +273,10 @@ function setEnabled(S, ci, on) {
   S.spawnOrder = (S.spawnOrder || []).filter(x => x !== ci);
   if (on) {
     const rank = newActive.indexOf(ci);
-    S.spawnOrder.push(ci); // corner follows selection order, not written index order
-    const [cx, cy] = HOME_CORNERS[S.spawnOrder.indexOf(ci)];
+    S.spawnOrder.push(ci);
+    // the home corner follows the PLAYER rank (active order = button order), same as
+    // the margin rules and charAtRank — NOT the click order, so labels and corners agree
+    const [cx, cy] = HOME_CORNERS[rank];
     const [fx, fy] = firstFreeCell(S.entities, cx, cy);
     S.entities.push(obj(c.noun, fx, fy));
     log(S, `${c.emoji} ${c.name} (PLAYER ${rank + 1}) drops in at ${fx},${fy}`);

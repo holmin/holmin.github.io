@@ -684,27 +684,26 @@ s.selectedId = rock(s, 4, 4).id;
 assert.strictEqual(G.moveSelected(s, 1, -1, 0, false), true, 'PLAYER 2 moves a rock on his turn');
 console.log('ok 39: ROCK IS PLAYER 1 + IS PLAYER 2 -> both players can move the rocks');
 
-// 40. spawn corners follow SELECTION order: 1st selected -> (0,4), 2nd -> (4,0), even if the
-// 2nd has a lower written index than the 1st (Ebba first, then Gaba -> Gaba still upper-right)
+// 40. spawn corners follow player RANK (button order), consistent with labels + margin rules:
+//     enabling EBBA(5) then GABA(4) makes GABA rank 0 (PLAYER 1) even though EBBA was clicked first
 s = G.createGame();
 G.setEnabled(s, 0, false); G.setEnabled(s, 1, false); // clear defaults
-G.setEnabled(s, 5, true); // EBBA chosen first
+G.setEnabled(s, 5, true); // EBBA chosen first -> rank 0 for now -> corner (0,4)
 const ebba40 = s.entities.find(e => e.type === 'EBBA');
-assert.deepStrictEqual([ebba40.x, ebba40.y], [0, 4], 'first selected (EBBA) at lower-left (0,4)');
-G.setEnabled(s, 4, true); // GABA chosen second (index 4 < 5, but selected second)
+assert.deepStrictEqual([ebba40.x, ebba40.y], [0, 4], 'first enabled (EBBA) at lower-left (0,4)');
+G.setEnabled(s, 4, true); // GABA (index 4 < 5) outranks EBBA -> GABA is PLAYER 1, spawns at rank-0 corner area
 const gaba40 = s.entities.find(e => e.type === 'GABA');
-assert.deepStrictEqual([gaba40.x, gaba40.y], [4, 0], 'second selected (GABA) at upper-right (4,0) — opposite diagonal');
-// ...and the same with ZABA second (index 6)
+assert.strictEqual(G.charAtRank(s, 0).noun, 'GABA', 'GABA is PLAYER 1 by button order');
+assert.ok(Math.abs(gaba40.x - 0) + Math.abs(gaba40.y - 4) <= 1, 'GABA spawned at the rank-0 corner (0,4) area');
+assert.ok(rulesOf(s).includes('GABA IS PLAYER 1 (default)') && rulesOf(s).includes('EBBA IS PLAYER 2 (default)'), 'margin rules match ranks');
+// ...and ZABA(6) second after EBBA(5): EBBA rank 0, ZABA rank 1 -> corner (4,0)
 s = G.createGame();
 G.setEnabled(s, 0, false); G.setEnabled(s, 1, false);
 G.setEnabled(s, 5, true);
 G.setEnabled(s, 6, true); // ZABA second
+assert.strictEqual(G.charAtRank(s, 1).noun, 'ZABA');
 const zaba40 = s.entities.find(e => e.type === 'ZABA');
-assert.deepStrictEqual([zaba40.x, zaba40.y], [4, 0], 'second selected (ZABA) at upper-right (4,0)');
-// third selected goes elsewhere (other corner)
-G.setEnabled(s, 7, true); // MINNE third
-const minne40 = s.entities.find(e => e.type === 'MINNE');
-assert.ok(Math.abs(minne40.x) + Math.abs(minne40.y) <= 1, 'third selected (MINNE) near (0,0), not on the diagonal');
+assert.deepStrictEqual([zaba40.x, zaba40.y], [4, 0], 'ZABA (PLAYER 2) at upper-right (4,0) = rank-1 corner');
 console.log('ok 40: spawn corners follow selection order (first two on opposite diagonals)');
 
 // 41. WRAP: pushed/moved off the grid wraps to the other side, unless blocked;
@@ -1465,5 +1464,25 @@ for (let i = 0; i < 5; i++) s = G.newGame(s, s.level); // each adds a separator 
 assert.ok(s.dlog.length <= 500, 'separators also capped');
 assert.ok(s.dlog.some(m => m.includes('NEW GAME')), 'separator present');
 console.log('ok 76: debug log stays <= 500 lines across new games');
+
+// 77. drop-in spawn corner must match the PLAYER rank (active order), not the click order
+s = G.createGame(); // BABA, KEKE enabled
+G.setEnabled(s, 7, true); // MINNE on -> active [BABA,KEKE,MINNE], MINNE rank 2 -> corner (0,0)
+let minne77 = s.entities.find(e => e.kind === 'object' && e.type === 'MINNE');
+assert.ok(Math.abs(minne77.x) + Math.abs(minne77.y) <= 1, 'MINNE (PLAYER 3) spawns at rank-2 corner (0,0) area');
+G.setEnabled(s, 2, true); // SAMI on -> active [BABA,KEKE,SAMI,MINNE], SAMI rank 2 -> corner (0,0)... occupied? no, MINNE is there
+// SAMI is rank 2 -> HOME_CORNERS[2] = (0,0) taken by MINNE? no: MINNE rank 3 now! active=[0,1,2,7] -> MINNE rank 3 -> but MINNE object stays where it was.
+const sami77 = s.entities.find(e => e.kind === 'object' && e.type === 'SAMI');
+assert.strictEqual(G.charAtRank(s, 2).noun, 'SAMI');
+assert.ok(Math.abs(sami77.x) + Math.abs(sami77.y) <= 1, 'SAMI (PLAYER 3) spawns at rank-2 corner (0,0) area');
+assert.deepStrictEqual(G.ruleList(s).filter(r => r.includes('PLAYER')).sort(), ['BABA IS PLAYER 1 (default)', 'KEKE IS PLAYER 2 (default)', 'MINNE IS PLAYER 4 (default)', 'SAMI IS PLAYER 3 (default)'].sort(), 'default PLAYER rules follow active order');
+// now drop everyone but MINNE then SAMI: SAMI (index 2) outranks MINNE (7)
+G.setEnabled(s, 0, false); G.setEnabled(s, 1, false); G.setEnabled(s, 7, false); G.setEnabled(s, 2, false);
+G.setEnabled(s, 7, true); G.setEnabled(s, 2, true);
+assert.deepStrictEqual(G.ruleList(s).filter(r => r.includes('PLAYER')).sort(), ['MINNE IS PLAYER 2 (default)', 'SAMI IS PLAYER 1 (default)'].sort(), 'ranks recompute in button order');
+const sami772 = s.entities.find(e => e.kind === 'object' && e.type === 'SAMI');
+assert.ok(Math.abs(sami772.x - 0) + Math.abs(sami772.y - 4) <= 1, 'newly dropped-in SAMI (PLAYER 1) spawns at rank-0 corner (0,4) area');
+assert.strictEqual(s.entities.filter(e => e.fixed && e.prop === 'YOU').length, 2 * 2, 'no stale margin YOU tiles (2 per player)');
+console.log('ok 77: drop-in corner follows PLAYER rank, margin rules stay in sync, no stale fixed tiles');
 
 console.log('\nAll engine tests passed.');
