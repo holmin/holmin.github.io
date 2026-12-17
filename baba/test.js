@@ -1485,4 +1485,15 @@ assert.ok(Math.abs(sami772.x - 0) + Math.abs(sami772.y - 4) <= 1, 'newly dropped
 assert.strictEqual(s.entities.filter(e => e.fixed && e.prop === 'YOU').length, 2 * 2, 'no stale margin YOU tiles (2 per player)');
 console.log('ok 77: drop-in corner follows PLAYER rank, margin rules stay in sync, no stale fixed tiles');
 
+// 78. end() must not crash when the winner rank went stale (a player dropped out mid-challenge)
+s = G.createGame(); // 2 players
+s.turn = 1;
+assert.strictEqual(G.challenge(s, 1), true, 'P2 challenges');
+G.setEnabled(s, 0, false); // P1 drops out -> only KEKE left; challenger rank 1 is now out of range
+s.challenge.left = 1;
+s.turn = 0; s.actionsLeft = 1;
+assert.doesNotThrow(() => G.act(s, 0, () => true), 'challenge countdown with stale challenger rank must not throw');
+assert.ok(s.over, 'game ended by the challenge countdown');
+console.log('ok 78: end() tolerates stale winner ranks after players drop out');
+
 console.log('\nAll engine tests passed.');

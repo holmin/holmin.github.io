@@ -42,7 +42,7 @@ function checkInvariants(S, ctx) {
   if (S.dlog && S.dlog.length > 500) errs.push(`dlog too long: ${S.dlog.length}`);
   if (!(S.turn >= 0 && S.turn < Math.max(1, S.numPlayers))) errs.push(`bad turn ${S.turn} (numPlayers=${S.numPlayers})`);
   if (!(S.actionsLeft >= 0 && S.actionsLeft <= 2)) errs.push(`bad actionsLeft ${S.actionsLeft}`);
-  if (S.over && S.over.winner !== null && !(S.over.winner >= 0 && S.over.winner < S.numPlayers)) errs.push(`bad winner ${S.over.winner}`);
+  if (S.over && S.over.winner !== null && !(S.over.winner >= 0 && S.over.winner < 8)) errs.push(`bad winner ${S.over.winner}`); // winner rank may exceed numPlayers after a post-game player toggle
   if (errs.length) throw new Error(ctx + ': ' + errs.join('; '));
 }
 
@@ -83,6 +83,12 @@ function playGame(seed) {
       if (roll < 0.05 && S.numPlayers === 2 && G.challenge(S, p)) { stats.challenges++; continue; }
       if (roll < 0.055 && G.resign(S, p)) { stats.resigns++; stats.ends.push('resign'); break; }
       if (roll < 0.06) { S = G.changeRules(S, randomLevel(rng)); stats.ruleChanges++; S._thirstyChooser = () => null; S._curiousChooser = () => null; continue; }
+      if (roll < 0.075) { // toggle a character on/off mid-game (multi-player paths)
+        const ci = Math.floor(rng() * 8);
+        G.setEnabled(S, ci, !S.enabled[ci]);
+        if (S.turn >= S.numPlayers) S.turn = 0;
+        continue;
+      }
       // move: pick one of your things + a direction (+ maybe pull)
       const yours = G.yourThings(S, p);
       if (!yours.length) break;

@@ -502,8 +502,8 @@ function end(S, winner, reason) {
       }
     }
   }
-  const wch = winner === null ? null : charAtRank(S, winner);
-  log(S, winner === null ? '🤝 ' + reason : `${wch.emoji} ${wch.name} (PLAYER ${winner + 1}) ${reason}`);
+  const wch = (winner === null || winner === undefined || !activeChars(S)[winner]) ? null : charAtRank(S, winner);
+  log(S, (winner === null || !wch) ? '🥇 ' + reason : `${wch.emoji} ${wch.name} (PLAYER ${winner + 1}) ${reason}`);
   dlog(S, `end winner=${winner} reason="${reason}"`);
 }
 
@@ -1854,13 +1854,16 @@ function initUI() {
       if (m.t === 'state' && m.blob && m.blob.snap) {
         NET.peerSeen = true;
         applyingRemote = true;
-        applySave(m.blob);
-        S.net = NET;
-        dlog(S, 'ACTION net=received state');
-        netPost('recv', { bytes: ev.data.length });
-        netStatus('connected — room ' + NET.code);
-        render();
-        applyingRemote = false;
+        try {
+          applySave(m.blob);
+          S.net = NET;
+          dlog(S, 'ACTION net=received state');
+          netPost('recv', { bytes: ev.data.length });
+          netStatus('connected — room ' + NET.code);
+          render();
+        } finally {
+          applyingRemote = false; // never stay stuck: a throw here would freeze syncing
+        }
       }
     });
     ws.addEventListener('close', () => { netStatus('disconnected'); document.getElementById('hostcode').textContent = ''; dlog(S, 'ACTION net=disconnected'); });
