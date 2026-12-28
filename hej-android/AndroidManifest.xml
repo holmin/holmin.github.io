@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.holmin.hej">
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="Hej Samuel &amp; Ebba"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">

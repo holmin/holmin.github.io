@@ -8,10 +8,11 @@ export PATH="$JAVA_HOME/bin:$PATH"
 
 BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+APK_OUTPUT="${APK_OUTPUT:-$ROOT/HejSamuelEbba-debug.apk}"
 BUILD=$(mktemp -d)
 trap 'rm -rf "$BUILD"' EXIT
 
-mkdir -p "$BUILD/classes" "$BUILD/dex"
+mkdir -p "$BUILD/classes" "$BUILD/dex" "$(dirname "$APK_OUTPUT")"
 find "$ROOT/src" -name '*.java' -print > "$BUILD/sources.txt"
 
 "$JAVA_HOME/bin/javac" -source 8 -target 8 -classpath "$ANDROID_JAR" -d "$BUILD/classes" @"$BUILD/sources.txt"
@@ -25,8 +26,8 @@ mapfile -t CLASSES < "$BUILD/classes.txt"
   --manifest "$ROOT/AndroidManifest.xml" \
   --min-sdk-version 21 \
   --target-sdk-version 35 \
-  --version-code 1 \
-  --version-name 1.0
+  --version-code 2 \
+  --version-name 1.1
 
 zip -q -j "$BUILD/unsigned.apk" "$BUILD/dex/classes.dex"
 "$BUILD_TOOLS/zipalign" -f 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
@@ -46,8 +47,8 @@ zip -q -j "$BUILD/unsigned.apk" "$BUILD/dex/classes.dex"
   --ks-pass pass:android \
   --key-pass pass:android \
   --v4-signing-enabled false \
-  --out "$ROOT/HejSamuelEbba-debug.apk" \
+  --out "$APK_OUTPUT" \
   "$BUILD/aligned.apk"
 
-"$BUILD_TOOLS/apksigner" verify "$ROOT/HejSamuelEbba-debug.apk"
-"$BUILD_TOOLS/zipalign" -c 4 "$ROOT/HejSamuelEbba-debug.apk"
+"$BUILD_TOOLS/apksigner" verify "$APK_OUTPUT"
+"$BUILD_TOOLS/zipalign" -c 4 "$APK_OUTPUT"

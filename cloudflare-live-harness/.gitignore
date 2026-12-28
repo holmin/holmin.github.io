@@ -1,0 +1,5 @@
+node_modules/
+.wrangler/
+.dev.vars
+public/download/app.apk
+public/download/app.apk.idsig
