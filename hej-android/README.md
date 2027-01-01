@@ -1,17 +1,18 @@
 # Hej Samuel & Ebba
 
-A minimal Android WebView shell for the private Cloudflare live harness. The hosted page displays **Hej Samuel & Ebba** and a global counter with a **+1** button. The app requires internet access and has no other Android permissions.
+A minimal Android WebView shell for the private Cloudflare live harness. The hosted page displays **Hej Samuel & Ebba** and a global counter with a **+1** button. The app requires internet access and has no other Android permissions. Users never enter a password or periodically re-sign in.
 
 ## Install on your phone
 
-Once the Cloudflare harness is deployed:
+Once the Cloudflare harness is deployed and you have received a private invite link:
 
 1. Uninstall the previous static APK once; its signing key is different.
-2. Open the [private sign-in page](https://hej-live.eightyx.workers.dev/login) and enter the shared passcode.
-3. Open the [protected APK download](https://hej-live.eightyx.workers.dev/download/app.apk).
-4. If Android asks, allow **Install unknown apps** for your browser or file manager, then tap **Install**.
+2. Open your private invite link. It validates automatically and downloads the APK.
+3. If Android asks, allow **Install unknown apps** for your browser or file manager, then tap **Install**.
+4. Copy the same invite link and open the app. It detects the copied link and enrolls automatically. If it does not, paste the link on the welcome screen once.
+5. Future launches use the saved invite cookie—no password or re-signin.
 
-The APK is debug-signed for direct installation. It is not a Play Store release. Generated APKs are excluded from Git so the official download remains access-controlled.
+The invite cookie lasts ten years. Clearing app data requires the invite again, and the administrator can revoke an invite at any time. Generated APKs are excluded from Git so the official download remains access-controlled.
 
 ## Live updates
 

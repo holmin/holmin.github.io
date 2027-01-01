@@ -1,8 +1,10 @@
+import { Access } from './access.js';
 import { Counter } from './counter.js';
 
-export { Counter };
+export { Access, Counter };
 
 const encoder = new TextEncoder();
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 
 function json(value, status = 200) {
   return new Response(JSON.stringify(value), {
@@ -29,36 +31,18 @@ function escapeHtml(value) {
 }
 
 function cookieName(env) {
-  return env.COOKIE_NAME || 'live_session';
+  return env.COOKIE_NAME || 'live_invite';
 }
 
-function sessionTtl(env) {
-  const configured = Number(env.SESSION_TTL_SECONDS || 604800);
-  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 604800;
+function cookieTtl(env) {
+  const configured = Number(env.COOKIE_TTL_SECONDS || 315360000);
+  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 315360000;
 }
 
 function toBase64Url(bytes) {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromBase64Url(value) {
-  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
-  const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
-async function sign(value, secret) {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(value));
-  return toBase64Url(new Uint8Array(signature));
 }
 
 function safeEqual(left, right) {
@@ -70,50 +54,33 @@ function safeEqual(left, right) {
   return difference === 0;
 }
 
-async function createSession(env) {
-  const payload = toBase64Url(encoder.encode(JSON.stringify({
-    exp: Math.floor(Date.now() / 1000) + sessionTtl(env),
-    nonce: crypto.randomUUID()
-  })));
-  return `${payload}.${await sign(payload, env.SESSION_SECRET)}`;
+function createToken() {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-function sessionToken(request, env) {
-  for (const part of (request.headers.get('Cookie') || '').split(';')) {
-    const separator = part.indexOf('=');
-    if (separator < 0) continue;
-    if (part.slice(0, separator).trim() === cookieName(env)) {
-      return part.slice(separator + 1).trim();
-    }
-  }
-  return '';
+async function hashToken(token) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(token));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function hasSession(request, env) {
-  if (!env.SESSION_SECRET) return false;
+function tokenFromInvite(value) {
+  const text = String(value || '').trim();
+  if (tokenPattern.test(text)) return text;
   try {
-    const parts = sessionToken(request, env).split('.');
-    if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
-    const expected = await sign(parts[0], env.SESSION_SECRET);
-    if (!safeEqual(parts[1], expected)) return false;
-    const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(parts[0])));
-    return typeof payload.exp === 'number' && payload.exp > Math.floor(Date.now() / 1000);
+    const match = new URL(text).pathname.match(/^\/invite\/([A-Za-z0-9_-]{43})$/);
+    return match ? match[1] : '';
   } catch {
-    return false;
+    return '';
   }
 }
 
-function sessionCookie(env, token) {
-  return `${cookieName(env)}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${sessionTtl(env)}`;
+function inviteCookie(env, token) {
+  return `${cookieName(env)}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${cookieTtl(env)}`;
 }
 
-function clearedSessionCookie(env) {
-  return `${cookieName(env)}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`;
-}
-
-function loginPage(env, status = 200) {
+function enrollmentPage(env, status = 200) {
   const name = escapeHtml(env.APP_NAME || 'Private app');
-  const error = status === 401 ? '<p>Invalid passcode.</p>' : '';
+  const error = status === 403 ? '<p>Invalid or revoked invite.</p>' : '';
   return new Response(`<!doctype html>
 <html lang="en">
 <head>
@@ -124,10 +91,11 @@ function loginPage(env, status = 200) {
 <body>
 <main>
 <h1>${name}</h1>
+<p>Copy your private invite link, then paste it here. You only need to do this once.</p>
 ${error}
-<form method="post" action="/login">
-<label>Passcode <input type="password" name="passcode" autocomplete="current-password" required autofocus></label>
-<button type="submit">Sign in</button>
+<form method="post" action="/enroll">
+<label>Private invite link <input type="text" name="invite" autocomplete="off" required autofocus></label>
+<button type="submit">Continue</button>
 </form>
 </main>
 </body>
@@ -153,48 +121,118 @@ function secure(response) {
   });
 }
 
+async function accessRequest(env, path, method = 'GET', body) {
+  const stub = env.ACCESS.get(env.ACCESS.idFromName('access'));
+  const options = { method };
+  if (body !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
+  return stub.fetch(new Request(`https://access${path}`, options));
+}
+
+async function validateToken(env, token) {
+  if (!tokenPattern.test(token)) return false;
+  const response = await accessRequest(env, '/validate', 'POST', { tokenHash: await hashToken(token) });
+  if (!response.ok) throw new Error('Access validation failed');
+  const result = await response.json();
+  return result.valid === true;
+}
+
+function sessionToken(request, env) {
+  for (const part of (request.headers.get('Cookie') || '').split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 0) continue;
+    if (part.slice(0, separator).trim() === cookieName(env)) {
+      return part.slice(separator + 1).trim();
+    }
+  }
+  return '';
+}
+
+async function hasSession(request, env) {
+  return validateToken(env, sessionToken(request, env));
+}
+
+async function completeEnrollment(env, token, app) {
+  if (!await validateToken(env, token)) return enrollmentPage(env, 403);
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: app ? '/' : '/download/app.apk',
+      'Set-Cookie': inviteCookie(env, token)
+    }
+  });
+}
+
+function adminAuthorized(request, env) {
+  const header = request.headers.get('Authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : '';
+  return Boolean(env.ADMIN_TOKEN) && safeEqual(token, env.ADMIN_TOKEN);
+}
+
+async function adminRoute(request, env, url) {
+  if (!adminAuthorized(request, env)) return json({ error: 'Unauthorized' }, 401);
+  const path = url.pathname;
+
+  if (path === '/admin/invites' && request.method === 'GET') {
+    return accessRequest(env, '/invites');
+  }
+
+  if (path === '/admin/invites' && request.method === 'POST') {
+    const body = await request.json();
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 80) {
+      return json({ error: 'Invalid name' }, 400);
+    }
+    const name = body.name.trim();
+    const token = createToken();
+    const response = await accessRequest(env, '/invite', 'PUT', {
+      tokenHash: await hashToken(token),
+      name
+    });
+    if (!response.ok) return json({ error: 'Could not create invite' }, response.status);
+    return json({ name, inviteUrl: new URL(`/invite/${token}`, url).href }, 201);
+  }
+
+  if (path === '/admin/revoke' && request.method === 'POST') {
+    const body = await request.json();
+    const token = tokenFromInvite(body.invite);
+    if (!token) return json({ error: 'Invalid invite' }, 400);
+    return accessRequest(env, '/revoke', 'POST', { tokenHash: await hashToken(token) });
+  }
+
+  return json({ error: 'Not found' }, 404);
+}
+
 async function counterRequest(env, name, endpoint, method) {
   const stub = env.COUNTERS.get(env.COUNTERS.idFromName(name));
   return stub.fetch(new Request(`https://counter/${endpoint}`, { method }));
 }
 
 async function route(request, env) {
-  const path = new URL(request.url).pathname;
+  const url = new URL(request.url);
+  const path = url.pathname;
 
-  if (path === '/login' && request.method === 'GET') {
+  if (path.startsWith('/admin/')) return adminRoute(request, env, url);
+
+  if (path === '/enroll' && request.method === 'GET') {
     if (await hasSession(request, env)) return redirect('/');
-    return loginPage(env);
+    return enrollmentPage(env);
   }
 
-  if (path === '/login' && request.method === 'POST') {
-    if (!env.APP_PASSCODE || !env.SESSION_SECRET) {
-      return new Response('Server is not configured', { status: 503 });
-    }
+  if (path === '/enroll' && request.method === 'POST') {
     const form = await request.formData();
-    if (form.get('passcode') !== env.APP_PASSCODE) return loginPage(env, 401);
-    const token = await createSession(env);
-    return new Response(null, {
-      status: 303,
-      headers: {
-        Location: '/',
-        'Set-Cookie': sessionCookie(env, token)
-      }
-    });
+    return completeEnrollment(env, tokenFromInvite(form.get('invite')), true);
   }
 
-  if (path === '/logout' && request.method === 'POST') {
-    return new Response(null, {
-      status: 303,
-      headers: {
-        Location: '/login',
-        'Set-Cookie': clearedSessionCookie(env)
-      }
-    });
+  const invite = path.match(/^\/invite\/([A-Za-z0-9_-]{43})$/);
+  if (invite && request.method === 'GET') {
+    return completeEnrollment(env, invite[1], url.searchParams.get('app') === '1');
   }
 
   if (!await hasSession(request, env)) {
     if (path.startsWith('/api/')) return json({ error: 'Unauthorized' }, 401);
-    return redirect('/login');
+    return redirect('/enroll');
   }
 
   const counter = path.match(/^\/api\/counters\/([A-Za-z0-9_-]{1,64})$/);
