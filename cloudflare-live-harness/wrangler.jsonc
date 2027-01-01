@@ -1,0 +1,33 @@
+{
+  "name": "hej-live",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-01-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "COUNTERS",
+        "class_name": "Counter"
+      },
+      {
+        "name": "ACCESS",
+        "class_name": "Access"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_classes": ["Counter", "Access"]
+    }
+  ],
+  "vars": {
+    "APP_NAME": "Hej Samuel & Ebba",
+    "COOKIE_NAME": "hej_live_invite",
+    "COOKIE_TTL_SECONDS": "315360000"
+  }
+}
